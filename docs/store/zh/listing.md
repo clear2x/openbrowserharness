@@ -28,7 +28,7 @@ OpenBrowserHarness runs a full AI agent harness inside your browser. Give it a t
 - Visible virtual cursor: every click, keystroke, and scroll renders in the page, so you always see what the agent is doing.
 - Deep page reading: snapshots pierce Shadow DOM and iframes; screenshots feed multimodal models; in-page scripts verify results. Very long pages are compressed extractively before they reach the model.
 - Plan-then-execute batching: a whole selector-based plan (click, type, press, scroll, wait, navigate) runs as one call — validated up front, stopped at the first failing step, with per-step progress reported.
-- On-device AI (optional): install models per capability from the Local AI panel, each under 1 GB, and they run in a dedicated worker on your machine — burned-in subtitle OCR, frame captions, Whisper transcription for videos without subtitles, and local semantic ranking of page elements. Every install proves itself with a self-test, and a missing model degrades that one path instead of breaking the tool.
+- On-device AI (optional): install models per capability from the Local AI panel, each under 1 GB, and they run in a dedicated worker on your machine — burned-in subtitle OCR, frame captions, Whisper transcription for videos without subtitles, and local semantic ranking of page elements. Ready models are offered to the agent proactively: universal `page_ocr` / `page_describe_image` tools read text and describe visuals on any webpage even with a text-only main model, screenshots get free automatic OCR, and dense page snapshots point the agent at semantic element lookup. Every install shows real download progress, proves itself with a self-test, can be removed per model, and a missing model degrades that one path instead of breaking the tool.
 - Video intelligence: seek and capture the frame at any timestamp of a Bilibili video as evidence, with on-device OCR of burned-in subtitles, and co-watch the live window. Full subtitle indexing calls Bilibili's API, so it is off by default — turn on "Direct site API requests" to use it.
 - Nine agent presets: four working modes and five browser specialties — web research, page monitoring, developer probing, market watching, and a Bilibili assistant that searches, watches, and reads comments on bilibili.com like a person and interacts only on your explicit instruction.
 - Whole-browser surface: open, switch, pin, mute, duplicate, move, reload, and reopen tabs; focus windows; mount a local folder as a workspace the agent reads and writes.
@@ -76,7 +76,7 @@ OpenBrowserHarness 把一個完整的 AI 智慧代理執行在你的瀏覽器裡
 
 - 先規劃後批次執行：一整段基於 selector 的操作計畫（click/type/press/scroll/wait/navigate）合併為一次呼叫——計畫先整體校驗，任一步失敗即停止，並逐步回報進度。
 
-- 裝置端 AI（選用）：在「本機 AI」面板依能力安裝模型，每個不超過 1GB，推論全部在你的裝置上的專屬 worker 內完成——燒錄字幕辨識、畫面描述、無字幕影片的 Whisper 轉錄、頁面元素的本機語意排序。每次安裝都自帶自檢；模型缺失時只讓這一條路徑如實降級，不會拖垮工具。
+- 裝置端 AI（選用）：在「本機 AI」面板依能力安裝模型，每個不超過 1GB，推論全部在你的裝置上的專屬 worker 內完成——燒錄字幕辨識、畫面描述、無字幕影片的 Whisper 轉錄、頁面元素的本機語意排序。已就緒的模型會主動提供給代理：通用的 `page_ocr` / `page_describe_image` 工具能在任意網頁讀取文字與描述畫面（純文字主模型也能「看圖」），截圖自動附加本機 OCR 文字，超長頁面快照會引導代理用語意定位。每次安裝都顯示真實下載進度、自帶自檢、支援按模型單獨刪除；模型缺失時只讓這一條路徑如實降級，不會拖垮工具。
 
 - 影片智慧：定位並擷取 B 站影片任意時刻的畫面作為證據，裝置端辨識畫面裡的燒錄字幕，還能即時陪看目前視窗。完整的字幕索引需要呼叫 B 站介面，因此預設關閉——開啟「直接請求站台介面」開關（英文介面為 Direct site API requests）後可用。
 
