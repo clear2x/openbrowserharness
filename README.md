@@ -10,7 +10,7 @@
 
 **🌐 官网：<https://openbrowserharness.opmio.app>**
 
-[![Chrome Web Store](https://img.shields.io/chrome-webstore/v/bleodidoeedilojmbklkcbelamehbimj?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/bleodidoeedilojmbklkcbelamehbimj) [![Microsoft Edge Add-ons](https://img.shields.io/badge/Microsoft%20Edge%20Add--ons-%E5%B7%B2%E4%B8%8A%E6%9E%B6-0078D7?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/hfhgnobjheiffkedldooeehanpamocni) [![GitHub Release](https://img.shields.io/github/v/release/clear2x/openbrowserharness)](https://github.com/clear2x/openbrowserharness/releases/latest)
+[![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-%E5%B7%B2%E4%B8%8A%E6%9E%B6-4285F4?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/openbrowserharness/bleodidoeedilojmbklkcbelamehbimj) [![Microsoft Edge Add-ons](https://img.shields.io/badge/Microsoft%20Edge%20Add--ons-%E5%B7%B2%E4%B8%8A%E6%9E%B6-0078D7?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/hfhgnobjheiffkedldooeehanpamocni) [![GitHub Release](https://img.shields.io/github/v/release/clear2x/openbrowserharness)](https://github.com/clear2x/openbrowserharness/releases/latest)
 
 [![CI](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml/badge.svg)](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/clear2x/openbrowserharness)](LICENSE) ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524.9-339933?logo=node.js&logoColor=white) ![Status](https://img.shields.io/badge/Status-%E5%BC%80%E5%8F%91%E8%80%85%E9%A2%84%E8%A7%88-orange)
 
