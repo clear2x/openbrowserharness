@@ -3,11 +3,11 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/store/listing.md
 /store-submission-kit:
-  en: 1938864f73bd5659
-  zh: 89a6992129181fda
+  en: 1e3e2caa9e77e7a8
+  zh: a32ea3cf4a467886
 /store-submission-kit/store-listing:
-  en: f964a4d37662fa28
-  zh: 5b01a8b28c7fd26c
+  en: f75d3256c19f80d2
+  zh: c381358b03ba85c2
 /store-submission-kit/single-purpose:
   en: 0797d7451bbe592a
   zh: a2b8e16e2ee2663c

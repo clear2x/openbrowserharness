@@ -2,7 +2,7 @@
 
 English | [中文](zh/listing.md)
 
-Paste-ready material for the Chrome Web Store and Microsoft Edge Add-ons listings of extension v0.8.3. Text marked "paste" goes into the named form field verbatim. Screenshots and the store icon live in [screenshots/](screenshots); the upload artifact is the `.webstore.zip` attached to the [extension releases](https://github.com/clear2x/openbrowserharness/releases).
+Paste-ready material for the Chrome Web Store and Microsoft Edge Add-ons listings of extension v0.8.4. Text marked "paste" goes into the named form field verbatim. Screenshots and the store icon live in [screenshots/](screenshots); the upload artifact is the `.webstore.zip` attached to the [extension releases](https://github.com/clear2x/openbrowserharness/releases).
 
 ## Store listing
 
@@ -28,7 +28,7 @@ OpenBrowserHarness runs a full AI agent harness inside your browser. Give it a t
 - Visible virtual cursor: every click, keystroke, and scroll renders in the page, so you always see what the agent is doing.
 - Deep page reading: snapshots pierce Shadow DOM and iframes; screenshots feed multimodal models; in-page scripts verify results. Very long pages are compressed extractively before they reach the model.
 - Plan-then-execute batching: a whole selector-based plan (click, type, press, scroll, wait, navigate) runs as one call — validated up front, stopped at the first failing step, with per-step progress reported.
-- On-device AI (optional): install models per capability from the Local AI panel, each under 1 GB, and they run in a dedicated worker on your machine — burned-in subtitle OCR, frame captions, Whisper transcription for videos without subtitles, and local semantic ranking of page elements. Every install proves itself with a self-test, and a missing model degrades that one path instead of breaking the tool.
+- On-device AI (optional): install models per capability from the Local AI panel, each under 1 GB, and they run in a dedicated worker on your machine — burned-in subtitle OCR, frame captions, Whisper transcription for videos without subtitles, and local semantic ranking of page elements. Ready models are offered to the agent proactively: universal `page_ocr` / `page_describe_image` tools read text and describe visuals on any webpage even with a text-only main model, screenshots get free automatic OCR, and dense page snapshots point the agent at semantic element lookup. Every install shows real download progress, proves itself with a self-test, can be removed per model, and a missing model degrades that one path instead of breaking the tool.
 - Video intelligence: seek and capture the frame at any timestamp of a Bilibili video as evidence, with on-device OCR of burned-in subtitles, and co-watch the live window. Full subtitle indexing calls Bilibili's API, so it is off by default — turn on "Direct site API requests" to use it.
 - Nine agent presets: four working modes and five browser specialties — web research, page monitoring, developer probing, market watching, and a Bilibili assistant that searches, watches, and reads comments on bilibili.com like a person and interacts only on your explicit instruction.
 - Whole-browser surface: open, switch, pin, mute, duplicate, move, reload, and reopen tabs; focus windows; mount a local folder as a workspace the agent reads and writes.

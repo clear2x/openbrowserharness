@@ -2,7 +2,7 @@
 
 [English](../listing.md) | 中文
 
-供 Chrome Web Store 与 Microsoft Edge Add-ons 上架扩展 v0.8.3 时直接粘贴的材料。标注「粘贴」的文本按原样填进对应表单字段；截图与商店图标在 [screenshots/](../screenshots)；上传产物是[扩展 Release](https://github.com/clear2x/openbrowserharness/releases) 页附带的 `.webstore.zip`。
+供 Chrome Web Store 与 Microsoft Edge Add-ons 上架扩展 v0.8.4 时直接粘贴的材料。标注「粘贴」的文本按原样填进对应表单字段；截图与商店图标在 [screenshots/](../screenshots)；上传产物是[扩展 Release](https://github.com/clear2x/openbrowserharness/releases) 页附带的 `.webstore.zip`。
 
 ## 商店列表
 
@@ -49,7 +49,7 @@ OpenBrowserHarness 把一个完整的 AI 智能体运行在你的浏览器里。
 - 可视化虚拟指针：每一次点击、按键、滚动都直接渲染在页面上，智能体的每一步都看得见。
 - 深度页面读取：快照穿透 Shadow DOM 与 iframe；截图供多模态模型使用；页内脚本执行用于结果验证。超长页面在进入模型前先做抽取式压缩。
 - 先规划后批量执行：一整段基于 selector 的操作计划（click/type/press/scroll/wait/navigate）合并为一次调用——计划先整体校验，任一步失败即停止，并逐步回报进度。
-- 端侧 AI（可选）：在「本地 AI」面板按能力安装模型，每个不超过 1GB，推理全部在你的设备上的专用 worker 内完成——烧录字幕识别、画面描述、无字幕视频的 Whisper 转写、页面元素的本地语义排序。每次安装都自带自证；模型缺失时只让这一条路径如实降级，不会拖垮工具。
+- 端侧 AI（可选）：在「本地 AI」面板按能力安装模型，每个不超过 1GB，推理全部在你的设备上的专用 worker 内完成——烧录字幕识别、画面描述、无字幕视频的 Whisper 转写、页面元素的本地语义排序。已就绪的模型会被主动提供给 agent：通用的 `page_ocr` / `page_describe_image` 工具能在任意网页读取文字与描述画面（纯文本主模型也能"看图"），截图自动附带本地 OCR 文字，大页面快照会引导 agent 用语义定位。每次安装都展示真实下载进度、自带自证、支持按模型单独删除；模型缺失时只让这一条路径如实降级，不会拖垮工具。
 - 视频智能：定位并截取 B 站视频任意时刻的画面作为证据，端侧识别画面里的烧录字幕，还能实时陪看当前窗口。完整的字幕索引要调用 B 站接口，因此默认关闭——开启「直接请求站点接口」后可用。
 - 九个 Agent 预设：四种工作模式加五个浏览器专长——网页研究、页面监控、开发者调试、股市动态，以及像真人一样在 bilibili.com 搜索、看视频、读评论、互动只按你的明确指令来的 bilibili 助手。
 - 整个浏览器的操作面：标签页的打开、切换、固定、静音、复制、移动、重载、重开，窗口聚焦；还能把本地文件夹挂载为工作区，供智能体真实读写。

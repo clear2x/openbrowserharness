@@ -6,9 +6,9 @@
 
 ## 上传件（两商店同一包）
 
-从 [Releases · extension-v0.8.3](https://github.com/clear2x/openbrowserharness/releases/tag/extension-v0.8.3) 下载：
+从 [Releases · extension-v0.8.4](https://github.com/clear2x/openbrowserharness/releases/tag/extension-v0.8.4) 下载：
 
-- `OpenBrowserHarness-extension-v0.8.3.webstore.zip` — Chrome Web Store 上传件
+- `OpenBrowserHarness-extension-v0.8.4.webstore.zip` — Chrome Web Store 上传件
 - 同目录 `.zip`（解压版结构）— Edge Add-ons 上传件（Edge 接受同一 manifest 结构）
 
 后续每个新版本：改三处版本号 → tag → CI 自动出包 → 回到两商店开发者后台「上传新版本」。若由 tag 触发的发版工作流失败，在 `main` 上修掉原因后手动触发「Extension release」工作流，它会按 `apps/extension/package.json` 中的版本发布当前代码树。
@@ -50,7 +50,7 @@
 
 ### Edge 认证说明（粘贴，2000 字符以内）
 
-No account of ours is needed, but the agent needs an LLM endpoint: the tester enters their own API key (DeepSeek, Zhipu Coding Plan, or any OpenAI-compatible / Anthropic-protocol endpoint) in Settings > Models, or points the extension at a local Ollama server, which needs no credentials at all. Everything else (side panel, settings, presets, Local AI panel, on-device models) works without any key. What it is: an LLM-driven browser agent. A task typed in the side panel is executed through real page operations (navigate, click, type, scroll, read) driven by the Chrome DevTools Protocol on the tab the task targets; the debugger permission attaches only to that tab and detaches when the session ends. Update 0.8.3: English/Chinese localized UI; nine agent presets incl. a Bilibili assistant; a safety rule that the agent never calls a website's API directly (site tasks use real page operations; such calls are refused by default); on-device AI (subtitle OCR, frame captions, Whisper transcription, local semantic ranking - Hugging Face models downloaded from the hf-mirror.com mirror only when the user clicks Install, running locally in a Web Worker); plan-then-execute batching and on-demand tool groups. No new permissions in this version: the set is unchanged and every justification is on the Privacy page. declarativeNetRequest only redirects the sign-in callback for the local loopback address to an extension relay page. No remotely hosted code is executed. Page content the user asks the agent to read goes only to the user's own LLM endpoint; the developer collects no data.
+No account of ours is needed, but the agent needs an LLM endpoint: the tester enters their own API key (DeepSeek, Zhipu Coding Plan, or any OpenAI-compatible / Anthropic-protocol endpoint) in Settings > Models, or points the extension at a local Ollama server, which needs no credentials at all. Everything else (side panel, settings, presets, Local AI panel, on-device models) works without any key. What it is: an LLM-driven browser agent. A task typed in the side panel is executed through real page operations (navigate, click, type, scroll, read) driven by the Chrome DevTools Protocol on the tab the task targets; the debugger permission attaches only to that tab and detaches when the session ends. Update 0.8.4: the on-device AI is offered to the agent proactively - two universal tools, page_ocr (local PaddleOCR text extraction on any webpage region, strong on Chinese) and page_describe_image (local SmolVLM2-256M visual description with an optional question, fused with OCR), let even a text-only main model read page images and charts; ready local models are named in the system prompt, screenshots get automatic local OCR, and dense page snapshots suggest semantic element lookup; installs show real download progress, verify on disk/cache truth, support self-test and per-model removal; single send/stop composer button; fixed the MCP server toggle rendering. All models still download from huggingface.co / hf-mirror.com only on the user's click and run locally in a Web Worker. No new permissions in this version: the set is unchanged and every justification is on the Privacy page. declarativeNetRequest only redirects the sign-in callback for the local loopback address to an extension relay page. No remotely hosted code is executed. Page content the user asks the agent to read goes only to the user's own LLM endpoint; the developer collects no data.
 
 ## 三、版本更新节奏
 
