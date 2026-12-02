@@ -1114,4 +1114,89 @@ describe('agent-preset switcher', () => {
     const broken = within(menu).getByText('坏预设').closest('button')
     expect(broken?.disabled).toBe(true)
   })
+
+  it('renders one primary action button that switches between send and stop by running/draft state', () => {
+    scriptRpc({ provider: 'deepseek', model: 'deepseek-v4-flash' })
+    const onSend = vi.fn()
+    const onInterrupt = vi.fn()
+    const onRunSend = vi.fn()
+    const runSend = { label: '排队发送', send: onRunSend }
+
+    const { container, rerender } = render(
+      <ComposerBar
+        sessionId="session-main"
+        running={false}
+        canSend={false}
+        groups={[]}
+        onSend={onSend}
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(container.querySelectorAll('.dshx-send, .dshx-stop')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '发送消息' }).hasAttribute('disabled')).toBe(true)
+
+    rerender(
+      <ComposerBar
+        sessionId="session-main"
+        running={false}
+        canSend
+        groups={[]}
+        onSend={onSend}
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(container.querySelectorAll('.dshx-send, .dshx-stop')).toHaveLength(1)
+    const sendBtn = screen.getByRole('button', { name: '发送消息' })
+    expect(sendBtn.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(sendBtn)
+    expect(onSend).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ComposerBar
+        sessionId="session-main"
+        running
+        canSend={false}
+        groups={[]}
+        onSend={onSend}
+        onInterrupt={onInterrupt}
+        runSend={runSend}
+      />,
+    )
+    expect(container.querySelectorAll('.dshx-send, .dshx-stop')).toHaveLength(1)
+    const stopBtn = screen.getByRole('button', { name: '中断' })
+    expect(screen.queryByRole('button', { name: '排队发送' })).toBeNull()
+    fireEvent.click(stopBtn)
+    expect(onInterrupt).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ComposerBar
+        sessionId="session-main"
+        running
+        canSend
+        groups={[]}
+        onSend={onSend}
+        onInterrupt={onInterrupt}
+        runSend={runSend}
+      />,
+    )
+    expect(container.querySelectorAll('.dshx-send, .dshx-stop')).toHaveLength(1)
+    const queueBtn = screen.getByRole('button', { name: '排队发送' })
+    expect(screen.queryByRole('button', { name: '中断' })).toBeNull()
+    fireEvent.click(queueBtn)
+    expect(onRunSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledTimes(1)
+
+    rerender(
+      <ComposerBar
+        sessionId="session-main"
+        running
+        canSend
+        groups={[]}
+        onSend={onSend}
+        onInterrupt={onInterrupt}
+      />,
+    )
+    expect(container.querySelectorAll('.dshx-send, .dshx-stop')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '中断' })).toBeDefined()
+  })
 })

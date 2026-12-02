@@ -273,10 +273,10 @@ export interface ComposerBarProps {
   onSend: () => void
   onInterrupt: () => void
   /**
-   * Running-state send: while a turn is live the primary button turns into a
-   * stop control; this companion keeps a send affordance whose click queues
-   * (or steers, per the busy-enter preference) instead — the dsh desktop
-   * composer behaves the same way. Undefined hides the companion.
+   * Running-state send: while a turn is live, the primary button shows stop
+   * when the composer is empty and switches to this send action (queuing or
+   * steering per the busy-enter preference) once the draft is sendable.
+   * Undefined keeps the button in stop state for the whole turn.
    */
   runSend?: { label: string; send: () => void } | undefined
   /**
@@ -1697,38 +1697,24 @@ export function ComposerBar({
 
         {running && <span className="dshx-hint">{t('composer.action.runningHint')}</span>}
 
-        {running ? (
-          <>
-            {runSend !== undefined && (
-              <button
-                type="button"
-                className={`dshx-send${canSend ? '' : ' dshx-send-idle'}`}
-                aria-label={runSend.label}
-                title={runSend.label}
-                disabled={!canSend}
-                onClick={runSend.send}
-              >
-                <ArrowUpIcon size={16} />
-              </button>
-            )}
-            <button
-              type="button"
-              className="dshx-stop"
-              aria-label={t('composer.action.interruptLabel')}
-              title={t('composer.action.interruptTitle')}
-              onClick={onInterrupt}
-            >
-              <span className="dshx-stop-square" />
-            </button>
-          </>
+        {running && (!canSend || runSend === undefined) ? (
+          <button
+            type="button"
+            className="dshx-stop"
+            aria-label={t('composer.action.interruptLabel')}
+            title={t('composer.action.interruptTitle')}
+            onClick={onInterrupt}
+          >
+            <span className="dshx-stop-square" />
+          </button>
         ) : (
           <button
             type="button"
             className="dshx-send"
-            onClick={onSend}
+            onClick={running && runSend !== undefined ? runSend.send : onSend}
             disabled={!canSend}
-            aria-label={t('composer.action.sendLabel')}
-            title={t('composer.action.sendTitle')}
+            aria-label={running && runSend !== undefined ? runSend.label : t('composer.action.sendLabel')}
+            title={running && runSend !== undefined ? runSend.label : t('composer.action.sendTitle')}
           >
             <ArrowUpIcon size={16} />
           </button>

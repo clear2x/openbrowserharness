@@ -3763,10 +3763,12 @@ export function apply(ctx: Context, _config: Config): void {
     // ---- 端侧 AI（chrome-ai-runtime 组合行的 ctx.aiLocal）----
     // 服务面板「本地 AI」卡的目录/设备档位/删除面。目录与探测是纯读；下载
     // 面随首个可下载模型批落地。行未激活时按未挂载拒绝（fail loud）。
-    'aiLocal.catalog': () => {
+    'aiLocal.catalog': (payload) => {
       const svc = aiLocalOf(ctx)
       if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })
-      return Promise.resolve(svc.catalog())
+      const extra = payloadObject(payload)
+      const reconcile = extra.reconcile === true
+      return Promise.resolve(svc.catalog({ reconcile }))
     },
 
     'aiLocal.probe': () => {

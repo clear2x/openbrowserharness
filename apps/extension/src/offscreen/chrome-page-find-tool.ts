@@ -27,9 +27,10 @@ import {
   type CollectedElement,
 } from './page-find-collector.ts'
 
-/** The usage-ledger recorder face (aiLocal.recordUsage, structurally). */
+/** The usage-ledger recorder face (aiLocal, structurally). */
 interface UsageRecorder {
   recordUsage(entry: { capability: 'embed'; model: string; durationMs: number; detail: string }): Promise<void>
+  markReadyFromUse?(id: string): Promise<void>
 }
 
 /** This module carries no config today. */
@@ -103,7 +104,7 @@ export function apply(ctx: Context, _config: Config): void {
   void _config
   ctx.tools.register(defineTool({
     name: 'page_find_related',
-    description: '在页面元素中做语义搜索：按任务描述对当前页的可交互元素排序，返回最相关的 top-k 及每个元素的唯一 selector——selector 可直接用于 page_click / page_type / page_batch_actions（在页面跳转或下一次 page_find_related 之前有效）。适合元素很多、快照被截断的大页面：先语义定位再操作，比逐页翻快照快得多。需要先在服务面板「本地 AI」安装嵌入模型。',
+    description: '在页面元素中做语义搜索：按任务描述对当前页的可交互元素排序，返回最相关的 top-k 及每个元素的唯一 selector——selector 可直接用于 page_click / page_type / page_batch_actions（在页面跳转或下一次 page_find_related 之前有效）。适合元素很多、快照较长的大页面：优先语义定位再操作，比逐页翻快照更快更准。',
     parameters: {
       tab_id: { type: 'integer', required: true, description: '目标标签页 id。' },
       task: { type: 'string', required: true, description: '要完成的任务描述（自然语言，与页面元素的语义做匹配）。' },
@@ -167,6 +168,7 @@ export function apply(ctx: Context, _config: Config): void {
           error: `本地嵌入模型未就绪，无法做语义定位（${reason}）。请在「服务 → 本地 AI」安装「multilingual-e5-small」后重试，或改用 page_snapshot 按快照定位。`,
         }
       }
+      await usageRecorder?.markReadyFromUse?.('embed-e5-small')
       await usageRecorder?.recordUsage({
         capability: 'embed',
         model: 'e5-small',

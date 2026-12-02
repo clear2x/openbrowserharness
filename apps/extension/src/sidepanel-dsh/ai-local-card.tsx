@@ -2,12 +2,12 @@
  * `AiLocalCard`: the services panel's「本地 AI」card — the panel-side
  * consumer of the `aiLocal.*` RPC family. Renders the machine's device tiers
  * (WebGPU real / SwiftShader software / missing, built-in Gemini Nano) and
- * the on-device model catalog with each entry's lifecycle state. Planned
- * roadmap rows render as 敬请期待; concrete entries carry a 下载 button whose
- * errors surface on the row (never silently swallowed). While an install is
- * in flight the card polls the catalog at 2 s so the row flips to 已就绪 the
- * moment the manager finishes — the install RPC itself can take many minutes
- * (model downloads) and may outlive the card's view.
+ * the on-device model catalog with real transfer progress, disk-reconciled
+ * ready state, inline self-test verification, and per-model removal.
+ *
+ * Download state rides the manager's `catalog` response (`state ===
+ * 'downloading'` + `progress`), so closing and reopening the services panel
+ * preserves live progress bars instead of dropping back to a Download button.
  *
  * @module ai-local-card
  */
@@ -25,6 +25,16 @@ interface DeviceView {
   geminiNano: 'ready' | 'downloadable' | 'unavailable' | 'unsupported'
 }
 
+/** Live download/load progress reported while an install is active. */
+interface ProgressView {
+  percent: number
+  loadedBytes?: number
+  totalBytes?: number
+  file?: string
+  stage: 'downloading' | 'loading'
+  updatedAt: number
+}
+
 /** One catalog row as the card renders it. */
 interface ModelRow {
   id: string
@@ -33,9 +43,10 @@ interface ModelRow {
   declaredBytes: number
   minDevice: 'any' | 'webgpu'
   planned: boolean
-  state: 'unavailable' | 'ready' | 'failed'
+  state: 'unavailable' | 'downloading' | 'ready' | 'failed'
   error?: string
   sizeBytes?: number
+  progress?: ProgressView
 }
 
 /** The whole `aiLocal.catalog` value. */
@@ -52,6 +63,12 @@ interface UsageEntry {
   durationMs: number
   detail: string
   selfTest?: boolean
+}
+
+/** Inline self-test feedback for one model row. */
+interface VerifyOutcome {
+  ok: boolean
+  text: string
 }
 
 /** Dictionary keys for the usage ledger's capability column; an uncatalogued capability renders its wire value. */
@@ -77,8 +94,16 @@ const NANO_LABEL_KEYS: Record<DeviceView['geminiNano'], ShellLocaleKey> = {
   unsupported: 'aiLocal.nano.unsupported',
 }
 
-/** Format one byte count as a compact MB estimate. */
+/** Format one byte count as a compact MB label (`47.5MB` below 100MB, whole MB at/above). */
 function mbLabel(bytes: number): string {
+  const mb = bytes / (1024 * 1024)
+  if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))}KB`
+  if (mb < 100) return `${mb.toFixed(1)}MB`
+  return `${Math.round(mb)}MB`
+}
+
+/** Format declared model size as integer MB (matches catalog copy). */
+function declaredMbLabel(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / (1024 * 1024)))}MB`
 }
 
@@ -90,9 +115,14 @@ export function AiLocalCard(): JSX.Element {
   const t = useShellT()
   const [view, setView] = useState<AiLocalCatalogView | null>(null)
   const [error, setError] = useState('')
-  const [installing, setInstalling] = useState('')
-  /** Per-row install failure text (the row's own error line, not the panel's). */
-  const [installErrors, setInstallErrors] = useState<Record<string, string>>({})
+  const [installingId, setInstallingId] = useState('')
+  const [verifyingId, setVerifyingId] = useState('')
+  const [removingId, setRemovingId] = useState('')
+  const [confirmRemoveId, setConfirmRemoveId] = useState('')
+  /** Per-row install/remove failure text (the row's own error line, not the panel's). */
+  const [rowErrors, setRowErrors] = useState<Record<string, string>>({})
+  /** Per-row latest self-test verdict. */
+  const [verifyOutcomes, setVerifyOutcomes] = useState<Record<string, VerifyOutcome>>({})
   const [usage, setUsage] = useState<UsageEntry[]>([])
   const mounted = useRef(true)
 
@@ -101,8 +131,8 @@ export function AiLocalCard(): JSX.Element {
     return () => { mounted.current = false }
   }, [])
 
-  const refresh = useCallback(async (): Promise<void> => {
-    const outcome = await rpc('aiLocal.catalog', {}, 15_000)
+  const refresh = useCallback(async (reconcile = false): Promise<void> => {
+    const outcome = await rpc('aiLocal.catalog', reconcile ? { reconcile: true } : {}, 15_000)
     if (!mounted.current) return
     if (outcome.ok) {
       setView((outcome.value ?? null) as AiLocalCatalogView | null)
@@ -119,25 +149,73 @@ export function AiLocalCard(): JSX.Element {
   }, [])
 
   /**
-   * Install one model and surface every failure on the row. The RPC budget
-   * covers the slowest mirror download (hundreds of MB); while it runs, a
-   * 2 s catalog poll flips the row to 已就绪 as soon as the manager settles
-   * — including when this RPC has already timed out but the manager-side
-   * install is still going.
+   * Install one model and surface every failure on the row. Live transfer
+   * progress is read from `aiLocal.catalog` at 1 s cadence while active.
    */
   const install = useCallback(async (id: string): Promise<void> => {
-    setInstallErrors(previous => ({ ...previous, [id]: '' }))
-    setInstalling(id)
+    setRowErrors(previous => ({ ...previous, [id]: '' }))
+    setConfirmRemoveId('')
+    setInstallingId(id)
+    // Trigger an immediate poll shortly after dispatch so the progress bar shows up right away.
+    const kickoff = setTimeout(() => { void refresh() }, 300)
     const outcome = await rpc('aiLocal.install', { id }, 600_000)
+    clearTimeout(kickoff)
     if (!mounted.current) return
     const value = outcome.value as { ok?: boolean; error?: string } | undefined
     if (!outcome.ok || !value?.ok) {
       const detail = value?.error ?? outcome.error?.message ?? shellT()('aiLocal.installFailed')
-      setInstallErrors(previous => ({ ...previous, [id]: detail.slice(0, 200) }))
+      setRowErrors(previous => ({ ...previous, [id]: detail.slice(0, 220) }))
     }
-    setInstalling('')
+    setInstallingId('')
     await refresh()
   }, [refresh])
+
+  /** Run the real worker-side self-test for one ready model. */
+  const verify = useCallback(async (id: string): Promise<void> => {
+    setRowErrors(previous => ({ ...previous, [id]: '' }))
+    setVerifyingId(id)
+    const outcome = await rpc('aiLocal.selfTest', { id }, 240_000)
+    if (!mounted.current) return
+    const value = outcome.value as { ok?: boolean; lines?: string[]; error?: string } | undefined
+    if (outcome.ok && value?.ok === true) {
+      const summary = (value.lines ?? []).join(' ').trim() || 'OK'
+      setVerifyOutcomes(previous => ({ ...previous, [id]: { ok: true, text: summary.slice(0, 120) } }))
+    } else {
+      const reason = value?.error ?? outcome.error?.message ?? shellT()('shell.transcript.failed')
+      setVerifyOutcomes(previous => ({ ...previous, [id]: { ok: false, text: reason.slice(0, 160) } }))
+    }
+    setVerifyingId('')
+    await refresh()
+  }, [refresh])
+
+  /** Remove one model's stored artifacts and clear its state (two-step confirmation). */
+  const remove = useCallback(async (id: string): Promise<void> => {
+    if (confirmRemoveId !== id) {
+      setConfirmRemoveId(id)
+      return
+    }
+    setConfirmRemoveId('')
+    setRowErrors(previous => ({ ...previous, [id]: '' }))
+    setRemovingId(id)
+    const outcome = await rpc('aiLocal.remove', { id }, 30_000)
+    if (!mounted.current) return
+    if (!outcome.ok) {
+      setRowErrors(previous => ({
+        ...previous,
+        [id]: outcome.error?.message ?? shellT()('aiLocal.removeFailed'),
+      }))
+    } else {
+      setVerifyOutcomes((previous) => {
+        const next: Record<string, VerifyOutcome> = {}
+        for (const [key, value] of Object.entries(previous)) {
+          if (key !== id) next[key] = value
+        }
+        return next
+      })
+    }
+    setRemovingId('')
+    await refresh(true)
+  }, [confirmRemoveId, refresh])
 
   useEffect(() => {
     void refresh()
@@ -145,61 +223,139 @@ export function AiLocalCard(): JSX.Element {
     return () => { clearInterval(timer) }
   }, [refresh])
 
-  // While any install is in flight, poll faster so the row's state change
-  // (下载中 → 已就绪/失败) lands promptly even after an RPC timeout.
+  const anyDownloading = installingId !== '' || (view?.models.some(model => model.state === 'downloading') ?? false)
+
+  // While any install is in flight (even started before this panel opened),
+  // poll at 1 s so the progress bar and ready flip stay responsive.
   useEffect(() => {
-    if (installing === '') return undefined
-    const timer = setInterval(() => { void refresh() }, 2_000)
+    if (!anyDownloading) return undefined
+    const timer = setInterval(() => { void refresh() }, 1_000)
     return () => { clearInterval(timer) }
-  }, [installing, refresh])
+  }, [anyDownloading, refresh])
 
   return (
-    <section className="dshx-up-section">
+    <section className="dshx-up-section dshx-ailocal">
       <div className="dshx-up-sechead">
         <span className="dshx-up-sectitle">{t('aiLocal.title')}</span>
-        <button type="button" className="dshx-up-portbtn" onClick={() => { void refresh() }}>{t('aiLocal.refresh')}</button>
+        <button type="button" className="dshx-up-portbtn" onClick={() => { void refresh(true) }}>{t('aiLocal.refresh')}</button>
       </div>
       {view !== null && (
         <div className="dshx-up-hint">
           {t('aiLocal.deviceLine', { webgpu: t(WEBGPU_LABEL_KEYS[view.device.webgpu]), nano: t(NANO_LABEL_KEYS[view.device.geminiNano]) })}
         </div>
       )}
-      {view !== null && view.models.map((model) => {
-        const rowError = installErrors[model.id] ?? (model.state === 'failed' ? model.error ?? t('shell.transcript.failed') : '')
-        const purposeKey = AI_LOCAL_PURPOSE_KEYS[model.id]
-        const labelKey = AI_LOCAL_LABEL_KEYS[model.id]
-        return (
-          <div key={model.id} className="dshx-up-aboutrow">
-            <span className="dshx-up-version">
-              {t('aiLocal.rowMeta', {
-                label: labelKey === undefined ? model.label : t(labelKey),
-                size: mbLabel(model.declaredBytes),
-                gpu: model.minDevice === 'webgpu' ? t('aiLocal.needsGpu') : '',
-                purpose: purposeKey === undefined ? model.purposeZh : t(purposeKey),
-              })}
-            </span>
-            {model.state === 'ready'
-              ? <span className="dshx-up-hint">{t('aiLocal.ready')}</span>
-              : model.planned
-                ? <span className="dshx-up-hint">{t('aiLocal.planned')}</span>
-                : installing === model.id
-                  ? <span className="dshx-up-hint">{t('aiLocal.downloading', { size: mbLabel(model.declaredBytes) })}</span>
-                  : <button
-                    type="button"
-                    className="dshx-up-portbtn"
-                    onClick={() => { void install(model.id) }}
-                  >{t('aiLocal.download')}</button>}
-            {rowError !== '' && <div className="dshx-up-error" role="alert">{rowError}</div>}
-          </div>
-        )
-      })}
+      {view !== null && (
+        <div className="dshx-ailocal-list">
+          {view.models.map((model) => {
+            const isDownloading = model.state === 'downloading' || installingId === model.id
+            const progress = model.progress
+            const percent = progress?.percent ?? 0
+            const rowError = rowErrors[model.id] || (model.state === 'failed' ? model.error ?? t('shell.transcript.failed') : '')
+            const purposeKey = AI_LOCAL_PURPOSE_KEYS[model.id]
+            const labelKey = AI_LOCAL_LABEL_KEYS[model.id]
+            const gpuBlocked = model.minDevice === 'webgpu' && view.device.webgpu !== 'real'
+            const verifyResult = verifyOutcomes[model.id]
+            return (
+              <div key={model.id} className="dshx-ailocal-row" data-model-id={model.id}>
+                <div className="dshx-ailocal-head">
+                  <div className="dshx-ailocal-titlewrap">
+                    <span className="dshx-ailocal-name">{labelKey === undefined ? model.label : t(labelKey)}</span>
+                    <span className="dshx-ailocal-size">
+                      {t('aiLocal.sizeMeta', {
+                        size: declaredMbLabel(model.declaredBytes),
+                        gpu: model.minDevice === 'webgpu' ? t('aiLocal.needsGpu') : '',
+                      })}
+                    </span>
+                  </div>
+                  <div className="dshx-ailocal-ops">
+                    {model.planned ? (
+                      <span className="dshx-ailocal-badge is-planned">{t('aiLocal.planned')}</span>
+                    ) : isDownloading ? (
+                      <span className="dshx-ailocal-badge is-downloading">
+                        {progress?.stage === 'loading'
+                          ? t('aiLocal.loadingStage')
+                          : t('aiLocal.downloadingPct', { percent: String(percent) })}
+                      </span>
+                    ) : model.state === 'ready' ? (
+                      <>
+                        <span className="dshx-ailocal-badge is-ready">{t('aiLocal.ready')}</span>
+                        <button
+                          type="button"
+                          className="dshx-up-portbtn dshx-ailocal-btn"
+                          disabled={verifyingId === model.id || removingId === model.id}
+                          onClick={() => { void verify(model.id) }}
+                        >{verifyingId === model.id ? t('aiLocal.verifying') : t('aiLocal.verify')}</button>
+                        <button
+                          type="button"
+                          className={`dshx-up-portbtn dshx-ailocal-btn${confirmRemoveId === model.id ? ' is-danger' : ''}`}
+                          disabled={removingId === model.id || verifyingId === model.id}
+                          onClick={() => { void remove(model.id) }}
+                        >
+                          {removingId === model.id
+                            ? t('aiLocal.removing')
+                            : confirmRemoveId === model.id
+                              ? t('aiLocal.removeConfirm')
+                              : t('aiLocal.remove')}
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {model.state === 'failed' && (
+                          <span className="dshx-ailocal-badge is-failed">{t('aiLocal.failed')}</span>
+                        )}
+                        <button
+                          type="button"
+                          className="dshx-up-portbtn dshx-ailocal-btn"
+                          disabled={gpuBlocked}
+                          title={gpuBlocked ? t('aiLocal.gpuRequiredTitle') : undefined}
+                          onClick={() => { void install(model.id) }}
+                        >{model.state === 'failed' ? t('aiLocal.retry') : t('aiLocal.download')}</button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="dshx-ailocal-purpose">{purposeKey === undefined ? model.purposeZh : t(purposeKey)}</div>
+                {isDownloading && (
+                  <div className="dshx-ailocal-progwrap">
+                    <div className="dshx-ailocal-bar" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
+                      <div className="dshx-ailocal-barfill" style={{ width: `${String(Math.max(2, percent))}%` }} />
+                    </div>
+                    <div className="dshx-ailocal-progmeta">
+                      {progress?.stage === 'loading'
+                        ? t('aiLocal.loadingStage')
+                        : t('aiLocal.progressDetail', {
+                          percent: String(percent),
+                          bytes: progress?.loadedBytes !== undefined
+                            ? t('aiLocal.progressBytes', {
+                              loaded: mbLabel(progress.loadedBytes),
+                              total: mbLabel(progress.totalBytes ?? model.declaredBytes),
+                            })
+                            : declaredMbLabel(model.declaredBytes),
+                          file: progress?.file !== undefined ? ` · ${progress.file}` : '',
+                        })}
+                    </div>
+                  </div>
+                )}
+                {verifyResult !== undefined && (
+                  <div className={`dshx-ailocal-verify${verifyResult.ok ? ' is-ok' : ' is-err'}`}>
+                    {verifyResult.ok
+                      ? t('aiLocal.verifyPassed', { summary: verifyResult.text })
+                      : t('aiLocal.verifyFailed', { reason: verifyResult.text })}
+                  </div>
+                )}
+                {rowError !== '' && <div className="dshx-up-error" role="alert">{rowError}</div>}
+              </div>
+            )
+          })}
+        </div>
+      )}
       {usage.length > 0 && (
-        <div className="dshx-up-hint">
-          {t('aiLocal.recentTitle')}
+        <div className="dshx-up-hint dshx-ailocal-usage">
+          <div className="dshx-ailocal-usagetitle">{t('aiLocal.recentTitle')}</div>
           {usage.slice(0, 5).map((entry) => {
             const capabilityKey = CAPABILITY_LABEL_KEYS[entry.capability]
             return (
-              <div key={entry.ts}>
+              <div key={`${String(entry.ts)}-${entry.capability}`}>
                 {t('aiLocal.usageEntry', {
                   time: new Date(entry.ts).toLocaleTimeString(),
                   capability: capabilityKey === undefined ? entry.capability : t(capabilityKey),
@@ -218,3 +374,31 @@ export function AiLocalCard(): JSX.Element {
     </section>
   )
 }
+
+/** Scoped stylesheet for `AiLocalCard` (joined into the shell root `<style>`). */
+export const AI_LOCAL_CARD_CSS = `
+.dshx-ailocal-list{display:flex;flex-direction:column;gap:8px}
+.dshx-ailocal-row{display:flex;flex-direction:column;gap:5px;padding:9px 10px;border-radius:10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));background:var(--dsw-alias-bg-base,#fff)}
+.dshx-ailocal-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.dshx-ailocal-titlewrap{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px;min-width:0}
+.dshx-ailocal-name{font-size:12.5px;font-weight:600;color:var(--dsw-alias-label-primary,#171717)}
+.dshx-ailocal-size{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);white-space:nowrap}
+.dshx-ailocal-ops{display:flex;align-items:center;gap:6px;flex:0 0 auto;white-space:nowrap}
+.dshx-ailocal-badge{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:99px;font-size:11px;font-weight:500;white-space:nowrap}
+.dshx-ailocal-badge.is-ready{color:#18794e;background:color-mix(in srgb,#22a06b 14%,transparent)}
+.dshx-ailocal-badge.is-downloading{color:var(--dsw-alias-brand-primary,#4c7dfd);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 12%,transparent)}
+.dshx-ailocal-badge.is-failed{color:var(--dsw-alias-state-error-primary,#dc2626);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 12%,transparent)}
+.dshx-ailocal-badge.is-planned{color:var(--dsw-alias-label-tertiary,#888);background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05))}
+.dshx-ailocal-btn{height:22px;padding:0 8px;font-size:11px}
+.dshx-ailocal-btn.is-danger{color:var(--dsw-alias-state-error-primary,#dc2626);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 45%,transparent)}
+.dshx-ailocal-purpose{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#666)}
+.dshx-ailocal-progwrap{display:flex;flex-direction:column;gap:4px;margin-top:2px}
+.dshx-ailocal-bar{height:5px;width:100%;border-radius:99px;overflow:hidden;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.08))}
+.dshx-ailocal-barfill{height:100%;border-radius:99px;background:var(--dsw-alias-brand-primary,#4c7dfd);transition:width .25s ease}
+.dshx-ailocal-progmeta{font-size:11px;color:var(--dsw-alias-label-tertiary,#888);word-break:break-all}
+.dshx-ailocal-verify{font-size:11px;line-height:1.45}
+.dshx-ailocal-verify.is-ok{color:#18794e}
+.dshx-ailocal-verify.is-err{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.dshx-ailocal-usage{padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
+.dshx-ailocal-usagetitle{font-weight:500;color:var(--dsw-alias-label-secondary,#666);margin-bottom:2px}
+`

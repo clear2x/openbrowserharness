@@ -16,11 +16,21 @@ import { probeDeviceEnvironment } from './device.ts'
 import { installModel, modelInstalled, opfsModelStore, removeModel as removeModelFiles, OCR_PPOCR_MOBILE_SPEC } from './models.ts'
 import type { ModelBytesStore, DownloadProgress, ModelSpec } from './models.ts'
 import { captionCapable } from './caption-run.ts'
-import { decodeTo16k, dropTransformersCache } from './asr-run.ts'
-import { dropEmbedCache, warmEmbedPipeline } from './embed-run.ts'
-import { asrSelfTestInWorker, captionSelfTestInWorker, embedSelfTestInWorker, ocrSelfTestInWorker, warmAsrInWorker, warmCaptionInWorker } from './worker-bridge.ts'
+import { decodeTo16k } from './asr-run.ts'
+import { FileProgressTracker } from './progress.ts'
+import { deleteTransformersModelFromCache, hasTransformersModelInCache, isTransformersModelId } from './tjs-cache.ts'
+import {
+  asrSelfTestInWorker,
+  captionSelfTestInWorker,
+  embedSelfTestInWorker,
+  ocrSelfTestInWorker,
+  unloadModelInWorker,
+  warmAsrInWorker,
+  warmCaptionInWorker,
+  warmEmbedInWorker,
+} from './worker-bridge.ts'
 import { AiLocalError } from './types.ts'
-import type { AiLocalStateFile, AiLocalUsageEntry, AiLocalUsageFile, DeviceProbe, ModelEntryState } from './types.ts'
+import type { AiLocalStateFile, AiLocalUsageEntry, AiLocalUsageFile, DeviceProbe, ModelDownloadProgress, ModelEntryState, WebGpuTier } from './types.ts'
 
 /**
  * The narrow filesystem face the manager needs — the same structural subset
@@ -63,11 +73,24 @@ export interface AiLocalCatalogEntryView {
   declaredBytes: number
   minDevice: AiLocalModelSpec['minDevice']
   planned: boolean
-  /** Lifecycle state: `planned` rows report `unavailable`, others their file state. */
-  state: 'unavailable' | 'ready' | 'failed'
+  /** Lifecycle state: `planned` rows report `unavailable`, in-flight installs report `downloading`. */
+  state: 'unavailable' | 'downloading' | 'ready' | 'failed'
   readyAt?: number
   sizeBytes?: number
   error?: string
+  /** Live transfer/load progress while `state === 'downloading'`. */
+  progress?: ModelDownloadProgress
+}
+
+/** Injectable seam for inspecting and evicting transformers.js Cache-API entries. */
+export interface TransformersCacheInspector {
+  has(modelId: string): Promise<boolean | undefined>
+  remove(modelId: string): Promise<number>
+}
+
+const DEFAULT_CACHE_INSPECTOR: TransformersCacheInspector = {
+  has: hasTransformersModelInCache,
+  remove: deleteTransformersModelFromCache,
 }
 
 /**
@@ -80,8 +103,13 @@ export class AiLocalManager extends Service {
   private readonly probeFn: () => Promise<DeviceProbe>
   private readonly specs: readonly AiLocalModelSpec[]
   private readonly bytesStore: ModelBytesStore
+  private readonly cacheInspector: TransformersCacheInspector
   private probeCache: { at: number; probe: DeviceProbe } | undefined
   private installs: Map<string, Promise<number>> = new Map()
+  private activeProgress: Map<string, ModelDownloadProgress> = new Map()
+  private readyIds: Set<string> = new Set()
+  private lastWebGpuTier: WebGpuTier = 'unavailable'
+  private reconciled = false
 
   constructor(
     ctx: Context,
@@ -89,6 +117,7 @@ export class AiLocalManager extends Service {
     probeFn: () => Promise<DeviceProbe> = probeDeviceEnvironment,
     catalog: readonly AiLocalModelSpec[] = AI_LOCAL_CATALOG,
     bytesStore: ModelBytesStore = opfsModelStore(),
+    cacheInspector: TransformersCacheInspector = DEFAULT_CACHE_INSPECTOR,
   ) {
     // Register as the `aiLocal` service so inject declarations (the api
     // bridge's) can see it; the base removes it with the owning fiber.
@@ -97,7 +126,17 @@ export class AiLocalManager extends Service {
     this.probeFn = probeFn
     this.specs = catalog
     this.bytesStore = bytesStore
+    this.cacheInspector = cacheInspector
     assertCatalogWithinBudget(catalog)
+  }
+
+  /**
+   * Synchronous snapshot of currently ready local models and last probed GPU
+   * tier — read by system-prompt context and post-tool enhancers without
+   * blocking turns on disk I/O.
+   */
+  readySnapshot(): { webgpu: WebGpuTier; readyIds: string[] } {
+    return { webgpu: this.lastWebGpuTier, readyIds: [...this.readyIds] }
   }
 
   /**
@@ -110,21 +149,29 @@ export class AiLocalManager extends Service {
     }
     const probe = await this.probeFn()
     this.probeCache = { at: Date.now(), probe }
+    this.lastWebGpuTier = probe.webgpu
     return { ...probe, at: this.probeCache.at }
   }
 
   /**
-   * The full catalog view: every spec joined with its persisted state and
-   * the device gating verdict (`planned` rows stay `unavailable` until their
-   * landing batch ships the download path).
+   * The full catalog view: every spec joined with its persisted state, live
+   * download progress, and device gating verdict (`planned` rows stay
+   * `unavailable`). Reconciles against real disk/cache truth on first call or
+   * when `options.reconcile` is set.
    */
-  async catalog(): Promise<{ device: DeviceProbe & { at: number }; models: AiLocalCatalogEntryView[] }> {
+  async catalog(options?: { reconcile?: boolean }): Promise<{ device: DeviceProbe & { at: number }; models: AiLocalCatalogEntryView[] }> {
     const device = await this.probe()
+    if (!this.reconciled || options?.reconcile === true) {
+      await this.reconcileFromDisk()
+    }
     const state = await this.readState()
+    this.syncReadyIds(state)
     return {
       device,
       models: this.specs.map((spec) => {
         const row = state.models[spec.id]
+        const downloading = !spec.planned && this.installs.has(spec.id)
+        const progress = downloading ? this.activeProgress.get(spec.id) : undefined
         const base: AiLocalCatalogEntryView = {
           id: spec.id,
           label: spec.label,
@@ -133,14 +180,19 @@ export class AiLocalManager extends Service {
           declaredBytes: spec.declaredBytes,
           minDevice: spec.minDevice,
           planned: spec.planned,
-          state: spec.planned ? 'unavailable' : (row?.state ?? 'unavailable'),
+          state: spec.planned
+            ? 'unavailable'
+            : downloading
+              ? 'downloading'
+              : (row?.state ?? 'unavailable'),
+          ...(progress === undefined ? {} : { progress }),
         }
         if (row === undefined) return base
         return {
           ...base,
           ...(row.readyAt === undefined ? {} : { readyAt: row.readyAt }),
           ...(row.sizeBytes === undefined ? {} : { sizeBytes: row.sizeBytes }),
-          ...(row.error === undefined ? {} : { error: row.error }),
+          ...(!downloading && row.error !== undefined ? { error: row.error } : {}),
         }
       }),
     }
@@ -159,6 +211,24 @@ export class AiLocalManager extends Service {
     }
     const row: ModelEntryState = { state: 'ready', readyAt: Date.now(), sizeBytes }
     await this.writeRow(id, row)
+    this.readyIds.add(id)
+  }
+
+  /**
+   * Promote a model to `ready` after a first-use auto-download succeeds
+   * outside `install()` (e.g. `page_find_related` warming e5-small on demand).
+   */
+  async markReadyFromUse(id: string): Promise<void> {
+    if (this.readyIds.has(id)) return
+    const spec = this.specs.find(entry => entry.id === id)
+    if (spec === undefined || spec.planned) return
+    const state = await this.readState()
+    if (state.models[id]?.state === 'ready') {
+      this.readyIds.add(id)
+      return
+    }
+    await this.writeRow(id, { state: 'ready', readyAt: Date.now(), sizeBytes: spec.declaredBytes })
+    this.readyIds.add(id)
   }
 
   /**
@@ -168,38 +238,61 @@ export class AiLocalManager extends Service {
   async markFailed(id: string, error: string): Promise<void> {
     this.assertKnownDownloadable(id)
     await this.writeRow(id, { state: 'failed', error })
+    this.readyIds.delete(id)
   }
 
   /**
    * Install one downloadable model. The OCR row streams artifacts into the
-   * OPFS model directory; the caption row warms transformers.js's pipeline
-   * (weights land in its Cache-API cache, WebGPU required). Concurrent
-   * calls for the same id share one in-flight install.
+   * OPFS model directory; the transformers.js rows warm their pipelines inside
+   * the AI worker with live progress reporting. Concurrent calls for the same
+   * id share one in-flight install.
    * @param id - the catalog id.
    * @param onProgress - per-artifact download progress (OPFS rows only).
    * @returns the installed byte total where known.
    */
   async install(id: string, onProgress?: DownloadProgress): Promise<{ ok: boolean; sizeBytes?: number; error?: string }> {
-    this.assertKnownDownloadable(id)
+    const spec = this.assertKnownDownloadable(id)
     const existing = this.installs.get(id)
     if (existing !== undefined) return this.awaitInstall(id, existing)
+    this.activeProgress.set(id, {
+      percent: 0,
+      totalBytes: spec.declaredBytes,
+      stage: 'downloading',
+      updatedAt: Date.now(),
+    })
+    const onModelProgress = (progress: ModelDownloadProgress): void => {
+      this.activeProgress.set(id, progress)
+    }
     const run = id === 'caption-smolvlm2-256m'
-      ? this.warmCaption()
+      ? this.warmCaption(spec.declaredBytes, onModelProgress)
       : id === 'asr-whisper-base'
-        ? this.warmAsr()
+        ? this.warmAsr(spec.declaredBytes, onModelProgress)
         : id === 'embed-e5-small'
-          ? this.warmEmbed()
-          : this.installOcrFiles(SPEC_BY_ID[id], onProgress)
+          ? this.warmEmbed(spec.declaredBytes, onModelProgress)
+          : this.installOcrFiles(SPEC_BY_ID[id], spec.declaredBytes, onModelProgress, onProgress)
     this.installs.set(id, run)
     return this.awaitInstall(id, run)
   }
 
   /** The OCR row's OPFS download (the spec is required to exist here). */
-  private async installOcrFiles(spec: ModelSpec | undefined, onProgress?: DownloadProgress): Promise<number> {
+  private async installOcrFiles(
+    spec: ModelSpec | undefined,
+    declaredBytes: number,
+    onModelProgress: (progress: ModelDownloadProgress) => void,
+    onProgress?: DownloadProgress,
+  ): Promise<number> {
     if (spec === undefined) {
       throw new AiLocalError('模型没有可安装的文件清单', 'AI_LOCAL_MODEL_UNAVAILABLE')
     }
-    return installModel(spec, this.bytesStore, onProgress ?? (() => undefined))
+    const bytesByFile = new Map(spec.files.map(file => [file.name, file.bytes]))
+    const tracker = new FileProgressTracker(declaredBytes)
+    const bytes = await installModel(spec, this.bytesStore, (fileName, fraction) => {
+      const fileTotal = bytesByFile.get(fileName) ?? 0
+      onModelProgress(tracker.updateFile(fileName, fileTotal * fraction, fileTotal))
+      onProgress?.(fileName, fraction)
+    })
+    onModelProgress(tracker.markLoading())
+    return bytes
   }
 
   /**
@@ -223,66 +316,89 @@ export class AiLocalManager extends Service {
 
   /**
    * The caption row's install: gate on a real GPU adapter (the pipeline
-   * would silently fall to wasm otherwise), then warm the pipeline.
+   * would silently fall to wasm otherwise), then warm the pipeline in worker.
    */
-  private async warmCaption(): Promise<number> {
+  private async warmCaption(declaredBytes: number, onProgress: (progress: ModelDownloadProgress) => void): Promise<number> {
     const probe = await this.probe()
     if (!captionCapable(probe.webgpu)) {
       throw new AiLocalError('画面描述需要真实 GPU（WebGPU）；此机器将依赖本地 OCR 通道', 'AI_LOCAL_MODEL_UNAVAILABLE')
     }
-    await this.warmWithRetry(async () => { await warmCaptionInWorker() })
-    return 258 * 1024 * 1024
+    await this.warmWithRetry(async () => { await warmCaptionInWorker(onProgress, declaredBytes) })
+    return declaredBytes
   }
 
   /**
    * The ASR row's install: CPU-tier by contract (offline indexing), no
-   * device gate. Same transformers.js cache family as the caption row.
+   * device gate. Warms inside the AI worker with live progress.
    */
-  private async warmAsr(): Promise<number> {
-    await this.warmWithRetry(async () => { await warmAsrInWorker() })
-    return 74 * 1024 * 1024
+  private async warmAsr(declaredBytes: number, onProgress: (progress: ModelDownloadProgress) => void): Promise<number> {
+    await this.warmWithRetry(async () => { await warmAsrInWorker(onProgress, declaredBytes) })
+    return declaredBytes
   }
 
   /**
-   * The embedding row's install: CPU-tier (118M encoder — embeddings are the
-   * one task where CPU is fully competitive). Same transformers.js cache
-   * family as caption/ASR.
+   * The embedding row's install: CPU-tier (118M encoder). Warms inside the
+   * AI worker so no ONNX session is ever constructed on the offscreen main
+   * thread.
    */
-  private async warmEmbed(): Promise<number> {
-    await this.warmWithRetry(async () => { await warmEmbedPipeline() })
-    return 113 * 1024 * 1024
+  private async warmEmbed(declaredBytes: number, onProgress: (progress: ModelDownloadProgress) => void): Promise<number> {
+    await this.warmWithRetry(async () => { await warmEmbedInWorker(onProgress, declaredBytes) })
+    return declaredBytes
   }
 
-  /** Fold one install run into the state file, clearing the in-flight map. */
+  /** Fold one install run into the state file, clearing the in-flight maps. */
   private async awaitInstall(id: string, run: Promise<number>): Promise<{ ok: boolean; sizeBytes?: number; error?: string }> {
     try {
       const sizeBytes = await run
       await this.writeRow(id, { state: 'ready', readyAt: Date.now(), sizeBytes })
+      this.readyIds.add(id)
       return { ok: true, sizeBytes }
     } catch (error: unknown) {
       const detail = error instanceof Error
         ? `${error.message} :: ${(error.stack ?? '').slice(0, 200)}`
         : String(error)
       await this.writeRow(id, { state: 'failed', error: detail }).catch(() => undefined)
+      this.readyIds.delete(id)
       return { ok: false, error: detail }
     } finally {
       this.installs.delete(id)
+      this.activeProgress.delete(id)
     }
   }
 
   /**
-   * Reconcile the persisted rows with the OPFS ground truth: a row claims
-   * ready only while the published manifest still exists (a cleared browser
-   * storage or manual OPFS wipe downgrades the row instead of lying).
+   * Reconcile the persisted rows with real OPFS and Cache-API ground truth:
+   * - Stale `ready` rows whose files/cache entries disappeared are cleared so
+   *   the card never lies with a false "已就绪".
+   * - Present artifacts (e.g. from first-use auto-download) are promoted to
+   *   `ready` so the card and prompt context see them immediately.
    */
   async reconcileFromDisk(): Promise<void> {
     const state = await this.readState()
-    for (const [id, spec] of Object.entries(SPEC_BY_ID)) {
-      const row = state.models[id]
-      if (row !== undefined && row.state === 'ready' && !(await modelInstalled(spec, this.bytesStore))) {
-        await this.writeRow(id, undefined)
+    for (const spec of this.specs) {
+      if (spec.planned || this.installs.has(spec.id)) continue
+      const row = state.models[spec.id]
+      const fileSpec = SPEC_BY_ID[spec.id]
+      if (fileSpec !== undefined) {
+        const present = await modelInstalled(fileSpec, this.bytesStore)
+        if (row?.state === 'ready' && !present) {
+          await this.writeRow(spec.id, undefined)
+        } else if (row?.state !== 'ready' && present) {
+          await this.writeRow(spec.id, { state: 'ready', readyAt: Date.now(), sizeBytes: spec.declaredBytes })
+        }
+        continue
+      }
+      if (isTransformersModelId(spec.id)) {
+        const cached = await this.cacheInspector.has(spec.id)
+        if (cached === false && row?.state === 'ready') {
+          await this.writeRow(spec.id, undefined)
+        } else if (cached === true && row?.state !== 'ready') {
+          await this.writeRow(spec.id, { state: 'ready', readyAt: Date.now(), sizeBytes: spec.declaredBytes })
+        }
       }
     }
+    this.syncReadyIds(await this.readState())
+    this.reconciled = true
   }
 
   /**
@@ -363,30 +479,36 @@ export class AiLocalManager extends Service {
   }
 
   /**
-   * Clear one model's state (the remove action; planned rows have no state
-   * to clear and report unknown). Published artifacts go with it: OPFS rows
-   * zero their manifest, the caption row drops its Cache-API cache.
+   * Clear one model's state and evict ONLY that model's stored weights and
+   * in-memory worker pipeline (planned rows report unknown).
    */
   async removeModel(id: string): Promise<{ ok: boolean }> {
     this.assertKnownDownloadable(id)
-    if (id === 'caption-smolvlm2-256m' || id === 'asr-whisper-base' || id === 'embed-e5-small') {
-      // One transformers.js cache hosts all three models — removing any
-      // clears every artifact, so all three rows' state entries go with it.
-      await dropTransformersCache()
-      await dropEmbedCache()
-      await this.writeRow('caption-smolvlm2-256m', undefined)
-      await this.writeRow('asr-whisper-base', undefined)
-      await this.writeRow('embed-e5-small', undefined)
+    if (isTransformersModelId(id)) {
+      await this.cacheInspector.remove(id)
+      await unloadModelInWorker(id)
+      await this.writeRow(id, undefined)
     } else {
       const spec = SPEC_BY_ID[id]
       if (spec !== undefined) await removeModelFiles(spec, this.bytesStore)
       await this.writeRow(id, undefined)
     }
+    this.readyIds.delete(id)
     return { ok: true }
   }
 
+  /** Sync the in-memory ready set from the persisted state file. */
+  private syncReadyIds(state: AiLocalStateFile): void {
+    this.readyIds.clear()
+    for (const spec of this.specs) {
+      if (!spec.planned && state.models[spec.id]?.state === 'ready') {
+        this.readyIds.add(spec.id)
+      }
+    }
+  }
+
   /** Unknown or planned ids never enter the state file. */
-  private assertKnownDownloadable(id: string): void {
+  private assertKnownDownloadable(id: string): AiLocalModelSpec {
     const spec = this.specs.find(entry => entry.id === id)
     if (spec === undefined) {
       throw new AiLocalError(`未知模型：${id}`, 'AI_LOCAL_MODEL_UNKNOWN')
@@ -394,6 +516,7 @@ export class AiLocalManager extends Service {
     if (spec.planned) {
       throw new AiLocalError(`模型 ${id} 尚未开放下载（roadmap 行）`, 'AI_LOCAL_MODEL_UNAVAILABLE')
     }
+    return spec
   }
 
   /** Merge one row into the persisted state file. */

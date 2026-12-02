@@ -94,6 +94,7 @@ import * as chromeSkillWrite from './chrome-skill-write.ts'
 import * as chromeDownloadTool from './chrome-download-tool.ts'
 import * as chromeVideoIndexTool from './chrome-video-index-tool.ts'
 import * as chromeAiRuntime from './chrome-ai-runtime.ts'
+import * as chromeAiLocalAssist from './chrome-ai-local-assist.ts'
 import * as chromePageFindTool from './chrome-page-find-tool.ts'
 import * as chromePageBatchTool from './chrome-page-batch-tool.ts'
 import * as chromeSenseNowTool from './chrome-sense-now-tool.ts'
@@ -223,6 +224,7 @@ const MODULES: Readonly<Record<string, object>> = {
   'chrome-download-tool': chromeDownloadTool,
   'chrome-video-index-tool': chromeVideoIndexTool,
   'chrome-ai-runtime': chromeAiRuntime,
+  'chrome-ai-local-assist': chromeAiLocalAssist,
   'chrome-page-find-tool': chromePageFindTool,
   'chrome-page-batch-tool': chromePageBatchTool,
   'chrome-sense-now-tool': chromeSenseNowTool,
@@ -499,6 +501,10 @@ function compositionRows(model: string, provider: string, ptcMode: boolean, defa
     // 本地嵌入排序，大页面免翻截断快照。依赖 browser 缝与 ai-worker 嵌入
     // 管线（模型未装时工具执行报未安装，不阻断注册）。──
     { name: 'chrome-page-find-tool' },
+    // ── 本地 AI 通用增强（chrome-ai-local-assist）：按已就绪模型动态注入
+    // 系统提示词、注册通用网页 page_ocr / page_describe_image 工具，并在
+    // 大页面 page_snapshot 与 page_screenshot 上自动借力本地模型。──
+    { name: 'chrome-ai-local-assist', config: {} },
     // ── page_batch_actions（批278）：计划-批量执行——一次调用按序跑完
     // click/type/press/scroll/wait/navigate 计划（先整体校验后运行、失败
     // 即停回报进度、可变步骤间 readyState settle），把多轮 page_* 往返压成

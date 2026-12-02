@@ -125,6 +125,11 @@ describe('SHELL_CSS capability-panel hide rules', () => {
       '@media (max-width: 560px){\n  .dshx-pop.dshx-sessionspop{position:fixed;left:8px;right:8px;top:50px;width:auto}\n}',
     )
   })
+
+  it('excludes role="switch" controls from services-panel generic button dressing', () => {
+    expect(SHELL_CSS).toContain('.dshx-up .dshx-cred button:not([role="switch"])')
+    expect(SHELL_CSS).not.toContain('.dshx-up .dshx-cred button{')
+  })
 })
 
 describe('SHELL_CSS button no-wrap discipline', () => {

@@ -14,23 +14,31 @@
  *
  * @module ai-worker
  */
-import { captionFrame, captionSelfTestInWorker, warmCaptionStack } from './ai-runtime/caption-run.ts'
-import { transcribe, warmAsrPipeline } from './ai-runtime/asr-run.ts'
+import { captionFrame, captionSelfTestInWorker, unloadCaptionStack, warmCaptionStack } from './ai-runtime/caption-run.ts'
+import { transcribe, unloadAsrPipeline, warmAsrPipeline } from './ai-runtime/asr-run.ts'
 import { DEFAULT_ASR_BUDGET_MS } from './ai-runtime/asr-pacing.ts'
 import { runOcr } from './ai-runtime/ocr-run.ts'
-import { embedSelfTestInWorker, embedQueryAndPassages, warmEmbedPipeline } from './ai-runtime/embed-run.ts'
+import { embedSelfTestInWorker, embedQueryAndPassages, unloadEmbedPipeline, warmEmbedPipeline } from './ai-runtime/embed-run.ts'
+import { FileProgressTracker } from './ai-runtime/progress.ts'
+import type { ModelDownloadProgress } from './ai-runtime/types.ts'
 
 interface WorkerRequest {
   id: number
-  kind: 'warmAsr' | 'warmCaption' | 'warmEmbed' | 'ocr' | 'caption' | 'transcribe' | 'ocrSelfTest' | 'captionSelfTest' | 'asrSelfTest' | 'embedSelfTest' | 'embed'
+  kind: 'warmAsr' | 'warmCaption' | 'warmEmbed' | 'unload' | 'ocr' | 'caption' | 'transcribe' | 'ocrSelfTest' | 'captionSelfTest' | 'asrSelfTest' | 'embedSelfTest' | 'embed'
   /** The RGBA frame pixels (ocr), a PNG data URL (caption), or decoded mono-16k samples (asr). */
   pixels?: Uint8ClampedArray
   width?: number
   height?: number
   dataUrl?: string
+  /** Optional custom question/prompt for SmolVLM2 captioning. */
+  prompt?: string
   samples?: Float32Array
   /** The transcription's wall-clock budget in ms (transcribe); an unusable value takes the default. */
   budgetMs?: number
+  /** Expected total byte size for warm-up progress calculation. */
+  declaredBytes?: number
+  /** Model id to unload from worker memory. */
+  modelId?: string
   query?: string
   passages?: string[]
   related?: string
@@ -43,18 +51,43 @@ function reply(id: number, ok: boolean, result?: unknown, error?: string): void 
   self.postMessage(message)
 }
 
+/** Post a non-terminal download progress event for an in-flight warm request. */
+function makeProgressReporter(id: number, declaredBytes: number): (raw: unknown) => void {
+  const tracker = new FileProgressTracker(declaredBytes)
+  let lastEmitAt = 0
+  let lastPercent = -1
+  let lastStage: ModelDownloadProgress['stage'] | undefined
+  return (raw: unknown) => {
+    const snap = tracker.onTransformersEvent(raw)
+    if (snap === undefined) return
+    const now = Date.now()
+    const changedStage = snap.stage !== lastStage
+    const movedEnough = snap.percent - lastPercent >= 2
+    if (!changedStage && !movedEnough && now - lastEmitAt < 250) return
+    lastEmitAt = now
+    lastPercent = snap.percent
+    lastStage = snap.stage
+    self.postMessage({ id, progress: snap })
+  }
+}
+
 /** One request's handler; every failure is a rejected reply, never a throw. */
 async function handle(request: WorkerRequest): Promise<unknown> {
   switch (request.kind) {
     case 'warmAsr':
-      await warmAsrPipeline()
+      await warmAsrPipeline(makeProgressReporter(request.id, request.declaredBytes ?? 74 * 1024 * 1024))
       return { warmed: true }
     case 'warmCaption':
-      await warmCaptionStack()
+      await warmCaptionStack(makeProgressReporter(request.id, request.declaredBytes ?? 258 * 1024 * 1024))
       return { warmed: true }
     case 'warmEmbed':
-      await warmEmbedPipeline()
+      await warmEmbedPipeline(makeProgressReporter(request.id, request.declaredBytes ?? 113 * 1024 * 1024))
       return { warmed: true }
+    case 'unload':
+      if (request.modelId === 'embed-e5-small') unloadEmbedPipeline()
+      else if (request.modelId === 'caption-smolvlm2-256m') unloadCaptionStack()
+      else if (request.modelId === 'asr-whisper-base') unloadAsrPipeline()
+      return { unloaded: true }
     case 'embed': {
       if (request.query === undefined || request.passages === undefined) throw new Error('embed 请求缺 query/passages')
       const out = await embedQueryAndPassages(request.query, request.passages)
@@ -75,7 +108,7 @@ async function handle(request: WorkerRequest): Promise<unknown> {
       const blob = await (await fetch(request.dataUrl)).blob()
       const bitmap = await createImageBitmap(blob)
       try {
-        return { caption: await captionFrame(bitmap, 'webgpu') }
+        return { caption: await captionFrame(bitmap, 'webgpu', request.prompt) }
       } finally {
         bitmap.close()
       }

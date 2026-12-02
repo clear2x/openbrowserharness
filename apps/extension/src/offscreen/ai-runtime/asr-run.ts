@@ -35,7 +35,7 @@ let asrPipeline: AutomaticSpeechRecognitionPipeline | undefined
  * cache under the model id; the mirror hosts the weights when the direct
  * origin is unreachable.
  */
-async function ensurePipeline(): Promise<AutomaticSpeechRecognitionPipeline> {
+async function ensurePipeline(progressCallback?: (event: unknown) => void): Promise<AutomaticSpeechRecognitionPipeline> {
   if (asrPipeline !== undefined) return asrPipeline
   env.remoteHost = 'https://hf-mirror.com'
   env.allowLocalModels = false
@@ -46,6 +46,7 @@ async function ensurePipeline(): Promise<AutomaticSpeechRecognitionPipeline> {
   asrPipeline = await pipeline('automatic-speech-recognition', ASR_MODEL_ID, {
     dtype: ASR_DTYPE,
     device: 'wasm',
+    ...(progressCallback === undefined ? {} : { progress_callback: progressCallback }),
   })
   return asrPipeline
 }
@@ -177,8 +178,13 @@ export async function transcribe(audio: Float32Array, language?: string, budgetM
  * asr row): weights land in transformers.js's Cache-API cache so later
  * index runs skip the download. Throws on failure.
  */
-export async function warmAsrPipeline(): Promise<void> {
-  await ensurePipeline()
+export async function warmAsrPipeline(progressCallback?: (event: unknown) => void): Promise<void> {
+  await ensurePipeline(progressCallback)
+}
+
+/** Release only the in-memory ASR pipeline inside the worker. */
+export function unloadAsrPipeline(): void {
+  asrPipeline = undefined
 }
 
 /**

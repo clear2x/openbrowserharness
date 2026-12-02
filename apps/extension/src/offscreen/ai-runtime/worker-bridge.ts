@@ -9,11 +9,24 @@
  * @module ai-runtime/worker-bridge
  */
 
-/** One pending request's resolver. */
+import type { ModelDownloadProgress } from './types.ts'
+
+/** One pending request's resolver and optional progress sink. */
 interface Pending {
   resolve: (value: unknown) => void
   reject: (error: Error) => void
   timer: ReturnType<typeof setTimeout>
+  onProgress?: (progress: ModelDownloadProgress) => void
+  resetTimer: () => void
+}
+
+/** Wire message shape from `ai-worker.js` (either a progress tick or a terminal reply). */
+interface WorkerReply {
+  id: number
+  ok?: boolean
+  result?: unknown
+  error?: string
+  progress?: ModelDownloadProgress
 }
 
 /** The pending-request table and the lazily created worker. */
@@ -42,13 +55,19 @@ function discardWorker(): void {
 function ensureWorker(): Worker {
   if (worker !== undefined) return worker
   worker = new Worker(chrome.runtime.getURL('ai-worker.js'), { type: 'module' })
-  worker.addEventListener('message', (event: MessageEvent<{ id: number; ok: boolean; result?: unknown; error?: string }>) => {
+  worker.addEventListener('message', (event: MessageEvent<WorkerReply>) => {
     const message = event.data
     const entry = pending.get(message.id)
     if (entry === undefined) return
+    // Non-terminal progress tick: forward to caller and refresh the inactivity deadline.
+    if (message.progress !== undefined && message.ok === undefined) {
+      entry.resetTimer()
+      entry.onProgress?.(message.progress)
+      return
+    }
     pending.delete(message.id)
     clearTimeout(entry.timer)
-    if (message.ok) entry.resolve(message.result)
+    if (message.ok === true) entry.resolve(message.result)
     else entry.reject(new Error(message.error ?? 'AI worker 请求失败'))
   })
   worker.addEventListener('error', (event) => {
@@ -80,6 +99,7 @@ const TRANSCRIBE_TIMEOUT_MARGIN_MS = 60_000
  * @param timeoutMs - the per-call budget (each attempt).
  * @param attempts - how many tries (default 2).
  * @param timeoutText - the timeout's message builder; the default names the kind and the seconds.
+ * @param onProgress - optional live download progress listener.
  * @returns the worker's reply.
  */
 async function callWorker(
@@ -88,6 +108,7 @@ async function callWorker(
   timeoutMs = DEFAULT_TIMEOUT_MS,
   attempts = DEFAULT_ATTEMPTS,
   timeoutText: (seconds: number) => string = seconds => `AI worker 请求超时（${kind}，${String(seconds)}s）`,
+  onProgress?: (progress: ModelDownloadProgress) => void,
 ): Promise<unknown> {
   let lastError: Error | undefined
   for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -96,12 +117,22 @@ async function callWorker(
     nextId += 1
     try {
       return await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => {
+        const arm = (): ReturnType<typeof setTimeout> => setTimeout(() => {
           pending.delete(id)
           discardWorker()
           reject(new Error(timeoutText(Math.round(timeoutMs / 1000))))
         }, timeoutMs)
-        pending.set(id, { resolve, reject, timer })
+        const entry: Pending = {
+          resolve,
+          reject,
+          timer: arm(),
+          ...(onProgress === undefined ? {} : { onProgress }),
+          resetTimer() {
+            clearTimeout(entry.timer)
+            entry.timer = arm()
+          },
+        }
+        pending.set(id, entry)
         w.postMessage({ id, kind, ...payload })
       })
     } catch (error: unknown) {
@@ -113,15 +144,37 @@ async function callWorker(
 }
 
 /** The warm-up verbs (downloads + pipeline creation, no inference). */
-export const warmAsrInWorker = (): Promise<unknown> => callWorker('warmAsr', {})
-export const warmCaptionInWorker = (): Promise<unknown> => callWorker('warmCaption', {})
+export const warmAsrInWorker = (
+  onProgress?: (progress: ModelDownloadProgress) => void,
+  declaredBytes?: number,
+): Promise<unknown> => callWorker(
+  'warmAsr',
+  declaredBytes === undefined ? {} : { declaredBytes },
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_ATTEMPTS,
+  undefined,
+  onProgress,
+)
+
+export const warmCaptionInWorker = (
+  onProgress?: (progress: ModelDownloadProgress) => void,
+  declaredBytes?: number,
+): Promise<unknown> => callWorker(
+  'warmCaption',
+  declaredBytes === undefined ? {} : { declaredBytes },
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_ATTEMPTS,
+  undefined,
+  onProgress,
+)
 
 /** One frame's OCR: pixels ride structured clone; returns OcrOutcome. */
 export const ocrInWorker = (pixels: Uint8ClampedArray, width: number, height: number): Promise<unknown> =>
   callWorker('ocr', { pixels, width, height }, 180_000)
 
-/** One frame's caption: the PNG data URL rides clone; returns { caption }. */
-export const captionInWorker = (dataUrl: string): Promise<unknown> => callWorker('caption', { dataUrl }, 180_000)
+/** One frame's caption: the PNG data URL rides clone; optional custom prompt; returns { caption }. */
+export const captionInWorker = (dataUrl: string, prompt?: string): Promise<unknown> =>
+  callWorker('caption', prompt === undefined ? { dataUrl } : { dataUrl, prompt }, 180_000)
 
 /**
  * Audio transcription: decoded mono-16k samples in, the paced transcript out.
@@ -144,7 +197,27 @@ export const embedInWorker = (query: string, passages: string[]): Promise<unknow
   callWorker('embed', { query, passages }, 240_000)
 
 /** Warm the embedding pipeline (downloads + pipeline creation). */
-export const warmEmbedInWorker = (): Promise<unknown> => callWorker('warmEmbed', {}, DEFAULT_TIMEOUT_MS)
+export const warmEmbedInWorker = (
+  onProgress?: (progress: ModelDownloadProgress) => void,
+  declaredBytes?: number,
+): Promise<unknown> => callWorker(
+  'warmEmbed',
+  declaredBytes === undefined ? {} : { declaredBytes },
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_ATTEMPTS,
+  undefined,
+  onProgress,
+)
+
+/** Release one model's cached pipeline inside the worker (no-op if no worker is live). */
+export async function unloadModelInWorker(modelId: string): Promise<void> {
+  if (worker === undefined) return
+  try {
+    await callWorker('unload', { modelId }, 10_000, 1)
+  } catch {
+    // Best-effort unload: a stalled worker is discarded by callWorker anyway.
+  }
+}
 
 /** The OCR row's synthetic-frame self-test. */
 export const ocrSelfTestInWorker = (): Promise<unknown> => callWorker('ocrSelfTest', {}, 180_000)

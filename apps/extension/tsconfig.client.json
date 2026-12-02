@@ -36,6 +36,7 @@
     "tests/presets-page.spec.tsx",
     "tests/shell-i18n.spec.tsx",
     "tests/shell-locales.spec.tsx",
+    "tests/ai-local-card.spec.tsx",
     "tests/user-plugin-panel.spec.tsx",
     "tests/trajectory-host.spec.tsx"
   ],

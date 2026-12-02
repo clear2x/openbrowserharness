@@ -70,6 +70,10 @@ export interface ModelBytesStore {
   put(path: string[], data: Uint8Array): Promise<void>
   /** Read one file, `undefined` when absent. */
   get(path: string[]): Promise<Uint8Array | undefined>
+  /** Check whether a non-empty file exists without reading its bytes. */
+  exists?(path: string[]): Promise<boolean>
+  /** Remove one file if present (no-op when absent). */
+  remove?(path: string[]): Promise<void>
 }
 
 /**
@@ -116,6 +120,36 @@ export function opfsModelStore(): ModelBytesStore {
         return new Uint8Array(await file.arrayBuffer())
       } catch (error: unknown) {
         if (error instanceof DOMException && error.name === 'NotFoundError') return undefined
+        throw error
+      }
+    },
+    async exists(path) {
+      const name = path.at(-1)
+      if (name === undefined) return false
+      try {
+        let dir = await rootOf()
+        for (const segment of path.slice(0, -1)) {
+          dir = await dir.getDirectoryHandle(segment)
+        }
+        const handle = await dir.getFileHandle(name)
+        const file = await handle.getFile()
+        return file.size > 0
+      } catch (error: unknown) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return false
+        throw error
+      }
+    },
+    async remove(path) {
+      const name = path.at(-1)
+      if (name === undefined) return
+      try {
+        let dir = await rootOf()
+        for (const segment of path.slice(0, -1)) {
+          dir = await dir.getDirectoryHandle(segment)
+        }
+        await dir.removeEntry(name)
+      } catch (error: unknown) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return
         throw error
       }
     },
@@ -215,16 +249,29 @@ export async function installModel(spec: ModelSpec, store: ModelBytesStore, onPr
  */
 export async function modelInstalled(spec: ModelSpec, store: ModelBytesStore): Promise<boolean> {
   const manifest = await store.get([spec.modelId, 'manifest.json'])
-  return manifest !== undefined && manifest.byteLength > 2
+  if (manifest === undefined || manifest.byteLength <= 2) return false
+  if (store.exists !== undefined) {
+    for (const file of spec.files) {
+      if (!(await store.exists([spec.modelId, file.name]))) return false
+    }
+  }
+  return true
 }
 
 /**
- * Remove one model's published directory (best-effort: the store has no
- * directory delete, so files are zeroed and the manifest cleared — the
- * absent-manifest read is the authority).
+ * Remove one model's published artifacts and manifest. Uses real OPFS file
+ * removal when the store provides `remove`, freeing disk space; falls back to
+ * zeroing `manifest.json` on minimal test doubles.
  * @param spec - the model's file manifest.
  * @param store - the OPFS byte store.
  */
 export async function removeModel(spec: ModelSpec, store: ModelBytesStore): Promise<void> {
+  if (store.remove !== undefined) {
+    for (const file of spec.files) {
+      await store.remove([spec.modelId, file.name])
+    }
+    await store.remove([spec.modelId, 'manifest.json'])
+    return
+  }
   await store.put([spec.modelId, 'manifest.json'], new Uint8Array(0))
 }

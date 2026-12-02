@@ -12,6 +12,7 @@ import { AI_LOCAL_CATALOG, assertCatalogWithinBudget, MAX_MODEL_BYTES } from '..
 import { asrNextWindowFits, planAsrCuts } from '../src/offscreen/ai-runtime/asr-pacing.ts'
 import { describeDeviceEnvironment, probeDeviceEnvironment, webgpuCapable } from '../src/offscreen/ai-runtime/device.ts'
 import { AiLocalManager } from '../src/offscreen/ai-runtime/manager.ts'
+import { FileProgressTracker } from '../src/offscreen/ai-runtime/progress.ts'
 import { AiLocalError } from '../src/offscreen/ai-runtime/types.ts'
 import type { AiLocalModelSpec } from '../src/offscreen/ai-runtime/catalog.ts'
 import type { DeviceProbe } from '../src/offscreen/ai-runtime/types.ts'
@@ -264,5 +265,68 @@ describe('local transcription pacing (批280-F)', () => {
     expect(asrNextWindowFits({ processedMs: 40_000, remainingMs: 20_000, elapsedMs: 40_000, budgetMs: 80_000, windowMs })).toBe(true)
     // Nothing left means no next window.
     expect(asrNextWindowFits({ processedMs: 409_000, remainingMs: 0, elapsedMs: 170_000, budgetMs: 300_000, windowMs })).toBe(false)
+  })
+})
+
+describe('FileProgressTracker', () => {
+  it('folds multi-file transformers progress monotonically and marks loading stage', () => {
+    const tracker = new FileProgressTracker(100)
+    const p1 = tracker.onTransformersEvent({ status: 'progress', file: 'onnx/model.onnx', loaded: 30, total: 80 })
+    expect(p1?.percent).toBe(30)
+    expect(p1?.file).toBe('model.onnx')
+    expect(p1?.stage).toBe('downloading')
+
+    const p2 = tracker.onTransformersEvent({ status: 'progress', file: 'tokenizer.json', loaded: 20, total: 20 })
+    expect(p2?.percent).toBe(50)
+    expect(p2?.loadedBytes).toBe(50)
+
+    // Starting a tiny new file must never reduce peak percentage.
+    const p3 = tracker.onTransformersEvent({ status: 'initiate', file: 'config.json' })
+    expect(p3?.percent).toBe(50)
+
+    const loading = tracker.onTransformersEvent({ status: 'ready' })
+    expect(loading?.stage).toBe('loading')
+    expect(loading?.percent).toBe(99)
+  })
+})
+
+describe('AiLocalManager cache reconciliation & per-model removal', () => {
+  it('reconciles transformers cache truth (demotes stale ready, promotes cached model) and removes one model without wiping siblings', async () => {
+    const fs = new MemoryFs()
+    const cachedSet = new Set<string>(['caption-smolvlm2-256m'])
+    const removedCalls: string[] = []
+    const cacheInspector = {
+      has: async (id: string) => cachedSet.has(id),
+      remove: async (id: string) => {
+        removedCalls.push(id)
+        cachedSet.delete(id)
+        return 1
+      },
+    }
+    const emptyBytes = {
+      put: async () => undefined,
+      get: async () => undefined,
+      exists: async () => false,
+      remove: async () => undefined,
+    }
+    const manager = new AiLocalManager(new Context(), fs, async () => PROBE, AI_LOCAL_CATALOG, emptyBytes, cacheInspector)
+    // Seed a stale ready row for embed-e5-small (not in cache) while caption is actually cached.
+    await manager.markReady('embed-e5-small', 1000)
+
+    const view = await manager.catalog({ reconcile: true })
+    const embed = view.models.find(m => m.id === 'embed-e5-small')
+    const caption = view.models.find(m => m.id === 'caption-smolvlm2-256m')
+    expect(embed?.state).toBe('unavailable')
+    expect(caption?.state).toBe('ready')
+    expect(manager.readySnapshot().readyIds).toEqual(['caption-smolvlm2-256m'])
+
+    // Now mark asr ready & cached too, then remove ONLY caption: asr must survive!
+    cachedSet.add('asr-whisper-base')
+    await manager.markReady('asr-whisper-base', 2000)
+    await manager.removeModel('caption-smolvlm2-256m')
+    expect(removedCalls).toEqual(['caption-smolvlm2-256m'])
+    const after = await manager.catalog({ reconcile: true })
+    expect(after.models.find(m => m.id === 'caption-smolvlm2-256m')?.state).toBe('unavailable')
+    expect(after.models.find(m => m.id === 'asr-whisper-base')?.state).toBe('ready')
   })
 })

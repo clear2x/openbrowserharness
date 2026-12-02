@@ -16,7 +16,7 @@ interface FakeWorker {
 }
 
 const created: FakeWorker[] = []
-let deliver: (message: { id: number; ok: boolean; result?: unknown }) => void = () => {}
+let deliver: (message: { id: number; ok?: boolean; result?: unknown; progress?: unknown }) => void = () => {}
 let bridge: Bridge
 
 beforeEach(async () => {
@@ -82,5 +82,25 @@ describe('every other request', () => {
     expect(created[0]?.terminate).toHaveBeenCalledTimes(1)
     expect(created[1]?.terminate).toHaveBeenCalledTimes(1)
     expect(created.map(worker => worker.postMessage.mock.calls.length)).toEqual([1, 1])
+  })
+
+  it('forwards non-terminal progress ticks and refreshes inactivity timeout without resolving early', async () => {
+    const ticks: number[] = []
+    const pending = bridge.warmEmbedInWorker((p) => { ticks.push(p.percent) }, 1000)
+
+    await vi.advanceTimersByTimeAsync(200_000)
+    deliver({ id: 1, progress: { percent: 45, stage: 'downloading', updatedAt: Date.now() } })
+    await vi.advanceTimersByTimeAsync(300_000)
+    // Total elapsed is 500s > 420s default timeout, yet progress refreshed the timer so it is still alive.
+    deliver({ id: 1, ok: true, result: { warmed: true } })
+
+    await expect(pending).resolves.toEqual({ warmed: true })
+    expect(ticks).toEqual([45])
+    expect(created).toHaveLength(1)
+  })
+
+  it('is a no-op for unloadModelInWorker when no worker has been spawned', async () => {
+    await bridge.unloadModelInWorker('embed-e5-small')
+    expect(created).toHaveLength(0)
   })
 })

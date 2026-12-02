@@ -28,7 +28,14 @@ export function apply(ctx: Context, _config: Config): void {
   // The Service base registers the instance as the `aiLocal` service (the
   // api bridge's inject declaration sees it); `ctx.fs` satisfies the
   // manager's narrow face structurally, so no cast bridges the type planes.
-  new AiLocalManager(ctx, ctx.fs)
+  const manager = new AiLocalManager(ctx, ctx.fs)
+  // Reconcile disk/cache truth and probe WebGPU once at boot so the dynamic
+  // system-prompt context knows which local models are already ready before
+  // the user ever opens the services panel.
+  ctx.effect(() => {
+    void manager.catalog({ reconcile: true }).catch(() => undefined)
+    return () => undefined
+  }, 'ai-local boot reconcile')
 }
 
 declare module '@deepseek-ai/cordis' {

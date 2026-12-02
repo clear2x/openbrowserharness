@@ -56,7 +56,7 @@ export function captionCapable(webgpuTier: 'real' | 'software' | 'unavailable'):
  * browser's Cache-API under the model id; `remoteHost` points at the mirror
  * so blocked origins still reach the weights.
  */
-async function ensureStack(device: 'webgpu' | 'wasm'): Promise<CaptionStack> {
+async function ensureStack(device: 'webgpu' | 'wasm', progressCallback?: (event: unknown) => void): Promise<CaptionStack> {
   if (stack !== undefined && stackDevice === device) return stack
   env.remoteHost = 'https://hf-mirror.com'
   env.allowLocalModels = false
@@ -66,11 +66,13 @@ async function ensureStack(device: 'webgpu' | 'wasm'): Promise<CaptionStack> {
   if (wasm !== undefined) // Absolute origin path: the loader runs inside a chunked worker module
   // whose import.meta.url is dist/chunks/, so a relative base would miss.
     wasm.wasmPaths = '/ort-tjs/'
-  const processor = await AutoProcessor.from_pretrained(CAPTION_MODEL_ID)
-  const tokenizer = await AutoTokenizer.from_pretrained(CAPTION_MODEL_ID)
+  const progressOpt = progressCallback === undefined ? {} : { progress_callback: progressCallback }
+  const processor = await AutoProcessor.from_pretrained(CAPTION_MODEL_ID, progressOpt)
+  const tokenizer = await AutoTokenizer.from_pretrained(CAPTION_MODEL_ID, progressOpt)
   const model = await AutoModelForVision2Seq.from_pretrained(CAPTION_MODEL_ID, {
     dtype: CAPTION_DTYPE,
     device,
+    ...progressOpt,
   })
   stack = { processor, tokenizer, model }
   stackDevice = device
@@ -98,13 +100,18 @@ export function cleanCaption(text: string): string {
  * @param bitmap - the decoded frame (createImageBitmap of the PNG bytes).
  * @returns the cleaned caption sentence.
  */
-export async function captionFrame(bitmap: ImageBitmap, device: 'webgpu' | 'wasm' = 'webgpu'): Promise<string> {
+export async function captionFrame(
+  bitmap: ImageBitmap,
+  device: 'webgpu' | 'wasm' = 'webgpu',
+  prompt?: string,
+): Promise<string> {
   const { processor, tokenizer, model } = await ensureStack(device)
+  const userPrompt = prompt !== undefined && prompt.trim() !== '' ? prompt.trim() : CAPTION_PROMPT
   const conversation = [{
     role: 'user' as const,
     content: [
       { type: 'image' as const },
-      { type: 'text' as const, text: CAPTION_PROMPT },
+      { type: 'text' as const, text: userPrompt },
     ],
   }]
   const promptText = processor.apply_chat_template(conversation, { add_generation_prompt: true, tokenize: false }) as string
@@ -141,8 +148,14 @@ export async function captionFrame(bitmap: ImageBitmap, device: 'webgpu' | 'wasm
  * zoom/watch calls skip the download. Throws on failure — the caller folds
  * it into the row's state.
  */
-export async function warmCaptionStack(): Promise<void> {
-  await ensureStack('webgpu')
+export async function warmCaptionStack(progressCallback?: (event: unknown) => void): Promise<void> {
+  await ensureStack('webgpu', progressCallback)
+}
+
+/** Release only the in-memory caption stack inside the worker. */
+export function unloadCaptionStack(): void {
+  stack = undefined
+  stackDevice = undefined
 }
 
 /**

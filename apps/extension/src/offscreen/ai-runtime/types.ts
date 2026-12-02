@@ -63,6 +63,22 @@ export interface ModelEntryState {
   error?: string
 }
 
+/** Live in-flight download/load progress reported while an install runs. */
+export interface ModelDownloadProgress {
+  /** Monotonic 0–100 integer percentage across the model's artifacts. */
+  percent: number
+  /** Downloaded bytes accumulated across known artifacts. */
+  loadedBytes?: number
+  /** Total expected bytes (floored by the catalog's declared byte size). */
+  totalBytes?: number
+  /** Short artifact file name currently transferring. */
+  file?: string
+  /** Current install phase: transferring weights or compiling the session. */
+  stage: 'downloading' | 'loading'
+  /** Epoch ms of the latest progress update. */
+  updatedAt: number
+}
+
 /** The OPFS-persisted runtime state (`ai-local/state.json`). */
 export interface AiLocalStateFile {
   version: 1

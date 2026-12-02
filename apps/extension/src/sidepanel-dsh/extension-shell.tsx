@@ -132,6 +132,7 @@ import { ServicesPanel, UPDATE_CHECK_STORAGE_KEY, type UpdateCheckCache } from '
 import { MCP_PANEL_CSS } from './mcp-panel.tsx'
 import { CREDENTIALS_CARD_CSS } from './credentials-card.tsx'
 import { ACCOUNT_CARD_CSS } from './account-card.tsx'
+import { AI_LOCAL_CARD_CSS } from './ai-local-card.tsx'
 import { SCHEDULE_CARD_CSS, AutomationPanel } from './automation-panel.tsx'
 import { NEW_SESSION_ID, TrajectoryHost } from './trajectory-host.tsx'
 import { installShellLocale, shellT, useShellT } from './locales/index.ts'
@@ -1190,7 +1191,6 @@ details[open]>.dshx-summary .dshx-chevron{transform:rotate(90deg)}
 .dshx-send:not(:disabled):hover{filter:brightness(.96);box-shadow:0 3px 12px color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 45%,transparent)}
 .dshx-send:not(:disabled):active{transform:scale(.92)}
 .dshx-send svg{display:block}
-.dshx-stop + .dshx-send,.dshx-send + .dshx-stop{margin-left:6px}
 .dshx-stop{flex:0 0 auto;width:32px;height:32px;border-radius:50%;border:1.5px solid var(--dsw-alias-state-error-primary,#dc2626);color:var(--dsw-alias-state-error-primary,#dc2626);background:transparent;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:background .15s ease}
 .dshx-stop:hover{background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 10%,transparent)}
 .dshx-stop-square{width:10px;height:10px;border-radius:2px;background:currentColor}
@@ -1494,27 +1494,21 @@ body[data-ds-dark-theme] .dshx-send:not(:disabled){color:var(--dsw-static-neutra
 .dshx-up .dshx-cred-row,.dshx-up .dshx-mcp-row,.dshx-up .dshx-sched-row{border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08));background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.03));border-radius:10px;padding:8px 10px}
 /* MCP 服务器卡（服务面板）：状态点 + 拨片开关 + 命令提示 */
 .dshx-up .dshx-mcpsrv{gap:8px}
-/* 较长的 locale（en）下副标题换行，不挤压标题：标题保持一行 */
-.dshx-up .dshx-mcpsrv .dshx-cred-head{flex-wrap:wrap}
+/* 较长的 locale（en）下副标题换行，不挤压标题：标题保持一行，且垂直居中对齐开关 */
+.dshx-up .dshx-mcpsrv .dshx-cred-head{flex-wrap:wrap;align-items:center}
 .dshx-up .dshx-mcpsrv .dshx-cred-title{flex:0 0 auto;white-space:nowrap}
 .dshx-mcpsrv-dot{flex:0 0 auto;width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-label-tertiary,#aaa)}
 .dshx-mcpsrv-dot[data-state="waiting"]{background:var(--dsw-alias-state-warning-primary,#f59e0b)}
 .dshx-mcpsrv-dot[data-state="connected"]{background:var(--dsw-alias-state-success-primary,#22a06b);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-success-primary,#22a06b) 18%,transparent)}
 .dshx-mcpsrv-status{font-size:12px;color:var(--dsw-alias-label-secondary,#888)}
 .dshx-mcpsrv-hint code{display:block;margin-top:4px;padding:5px 8px;border-radius:7px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05));font-family:ui-monospace,Menlo,monospace;font-size:11px;color:var(--dsw-alias-label-secondary,#888);user-select:all;word-break:break-all}
-.dshx-switch{flex:0 0 auto;position:relative;width:34px;height:20px;border-radius:99px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.06));cursor:pointer;padding:0;transition:background .18s ease,border-color .18s ease}
-.dshx-switch .dshx-switch-knob{position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--dsw-alias-bg-base,#fff);box-shadow:0 1px 2px rgba(15,18,26,.3);transition:transform .18s ease}
-.dshx-switch.is-on{background:var(--dsh-alias-brand-primary,#4c7dfd);border-color:color-mix(in srgb,var(--dsh-alias-brand-primary,#4c7dfd) 60%,transparent)}
-.dshx-switch.is-on .dshx-switch-knob{transform:translateX(14px)}
-.dshx-switch:disabled{opacity:.55;cursor:default}
-.dshx-switch:focus-visible{outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--dsh-alias-brand-primary,#4c7dfd) 30%,transparent)}
 .dshx-up .dshx-cred-rowops,.dshx-up .dshx-mcp-rowops,.dshx-up .dshx-sched-rowops{margin-left:auto}
 .dshx-up .dshx-cred-input,.dshx-up .dshx-mcp-input,.dshx-up .dshx-sched-input{height:32px;border-radius:8px;border-color:var(--dsw-alias-border-l2,rgba(0,0,0,.14));background:var(--dsw-alias-bg-base,#fff);padding:0 10px;font-size:12.5px;transition:border-color .15s ease,box-shadow .15s ease}
 .dshx-up .dshx-cred-input::placeholder,.dshx-up .dshx-mcp-input::placeholder,.dshx-up .dshx-sched-input::placeholder{color:var(--dsw-alias-label-tertiary,#aaa)}
 .dshx-up .dshx-cred-input:focus,.dshx-up .dshx-mcp-input:focus,.dshx-up .dshx-sched-input:focus{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 55%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 22%,transparent)}
-.dshx-up .dshx-acct button,.dshx-up .dshx-cred button,.dshx-up .dshx-mcp button,.dshx-up .dshx-sched button{width:auto;height:28px;padding:0 14px;border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#171717);transition:background .15s ease,border-color .15s ease,opacity .15s ease}
-.dshx-up .dshx-acct button:hover:not(:disabled),.dshx-up .dshx-cred button:hover:not(:disabled),.dshx-up .dshx-mcp button:hover:not(:disabled),.dshx-up .dshx-sched button:hover:not(:disabled){background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.05))}
-.dshx-up .dshx-acct button:disabled,.dshx-up .dshx-cred button:disabled,.dshx-up .dshx-mcp button:disabled,.dshx-up .dshx-sched button:disabled{opacity:.45;cursor:default}
+.dshx-up .dshx-acct button:not([role="switch"]),.dshx-up .dshx-cred button:not([role="switch"]),.dshx-up .dshx-mcp button:not([role="switch"]),.dshx-up .dshx-sched button:not([role="switch"]){width:auto;height:28px;padding:0 14px;border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap;cursor:pointer;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#171717);transition:background .15s ease,border-color .15s ease,opacity .15s ease}
+.dshx-up .dshx-acct button:not([role="switch"]):hover:not(:disabled),.dshx-up .dshx-cred button:not([role="switch"]):hover:not(:disabled),.dshx-up .dshx-mcp button:not([role="switch"]):hover:not(:disabled),.dshx-up .dshx-sched button:not([role="switch"]):hover:not(:disabled){background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.05))}
+.dshx-up .dshx-acct button:not([role="switch"]):disabled,.dshx-up .dshx-cred button:not([role="switch"]):disabled,.dshx-up .dshx-mcp button:not([role="switch"]):disabled,.dshx-up .dshx-sched button:not([role="switch"]):disabled{opacity:.45;cursor:default}
 .dshx-up .dshx-cred-form button,.dshx-up .dshx-mcp-form button{align-self:flex-end}
 .dshx-up .dshx-acct-ops button{background:var(--dsw-alias-label-primary,#171717);color:var(--dsw-alias-bg-base,#fff);border-color:transparent}
 .dshx-up .dshx-acct-ops button:hover:not(:disabled){background:var(--dsw-alias-label-primary,#171717);filter:opacity(.88)}
@@ -3285,7 +3279,7 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
       <style>{[
         SHELL_CSS, POPOVER_CSS, COMPOSER_CSS, ATTACHMENT_CSS, MARKDOWN_CSS,
         INTERACTION_CARDS_CSS, USER_PLUGIN_PANEL_CSS, MCP_PANEL_CSS, SCHEDULE_CARD_CSS,
-        CREDENTIALS_CARD_CSS, ACCOUNT_CARD_CSS,
+        CREDENTIALS_CARD_CSS, ACCOUNT_CARD_CSS, AI_LOCAL_CARD_CSS,
         // The boot style sheet's contenteditable-composer rule reads this
         // property; writing it here keeps the placeholder in the active locale.
         `:root { --dshx-composer-placeholder: ${JSON.stringify(t('shell.composer.shortPlaceholder'))}; }`,

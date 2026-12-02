@@ -27,7 +27,7 @@ let embedPipeline: FeatureExtractionPipeline | undefined
  * Load (once) the embedding pipeline; the mirror hosts the weights when the
  * direct origin is unreachable.
  */
-async function ensureEmbedPipeline(): Promise<FeatureExtractionPipeline> {
+async function ensureEmbedPipeline(progressCallback?: (event: unknown) => void): Promise<FeatureExtractionPipeline> {
   if (embedPipeline !== undefined) return embedPipeline
   env.remoteHost = 'https://hf-mirror.com'
   env.allowLocalModels = false
@@ -36,6 +36,7 @@ async function ensureEmbedPipeline(): Promise<FeatureExtractionPipeline> {
   embedPipeline = await pipeline('feature-extraction', EMBED_MODEL_ID, {
     dtype: EMBED_DTYPE,
     device: 'wasm',
+    ...(progressCallback === undefined ? {} : { progress_callback: progressCallback }),
   })
   return embedPipeline
 }
@@ -93,13 +94,17 @@ export async function embedSelfTestInWorker(related: string, unrelated: string):
 /**
  * Download-and-warm the embedding pipeline (the `aiLocal.install` verb).
  */
-export async function warmEmbedPipeline(): Promise<void> {
-  await ensureEmbedPipeline()
+export async function warmEmbedPipeline(progressCallback?: (event: unknown) => void): Promise<void> {
+  await ensureEmbedPipeline(progressCallback)
+}
+
+/** Release only the in-memory embedding pipeline inside the worker. */
+export function unloadEmbedPipeline(): void {
+  embedPipeline = undefined
 }
 
 /**
- * Drop the transformers.js Cache-API cache (shared across all tjs models —
- * the manager clears every tjs row's state entry alongside).
+ * Drop the transformers.js Cache-API cache (legacy bulk clear).
  */
 export async function dropEmbedCache(): Promise<void> {
   await caches.delete('transformers-cache')

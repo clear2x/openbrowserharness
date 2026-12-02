@@ -10,6 +10,7 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
+import { Switch } from '@appica/ui-react/switch'
 import { rpc } from './rpc-client.ts'
 import { useShellT } from './locales/index.ts'
 import { MCP_SERVER_CAPABILITY_KEY } from '../shared/capability-keys.ts'
@@ -86,15 +87,13 @@ export function McpServerCard(): JSX.Element {
         <span className="dshx-cred-title">{t('mcpServer.title')}</span>
         <span className="dshx-mcpsrv-dot" data-state={enabled === true ? (status?.state ?? 'waiting') : 'off'} aria-hidden="true" />
         <span className="dshx-cred-sub">{t('mcpServer.subtitle')}</span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={enabled === true}
-          aria-label={t('mcpServer.enableLabel')}
-          className={`dshx-switch${enabled === true ? ' is-on' : ''}`}
+        <Switch
+          size="sm"
+          checked={enabled === true}
           disabled={enabled === undefined || busy}
-          onClick={toggle}
-        ><span className="dshx-switch-knob" /></button>
+          aria-label={t('mcpServer.enableLabel')}
+          onCheckedChange={toggle}
+        />
       </div>
       <div className="dshx-mcpsrv-status">{stateLabel}</div>
       <div className="dshx-cred-empty dshx-mcpsrv-hint">
