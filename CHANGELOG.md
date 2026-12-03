@@ -1,3 +1,26 @@
+## [0.8.5] - 2026-12-04
+
+### Added
+
+- **端侧决策模型**：Laya 决策（mmBERT，任意设备毫秒级）与 Qwen3-0.6B 生成（真 WebGPU 档）进入本地 AI 目录；上游 laya 序列语法（是/否、多选一、打分 + 内置 escalate 弃权动作）完整移植；按设备档位自动推荐下载（`aiLocal.recommend`）。
+- **哨兵盯页**：自动化面板新增「哨兵」tab——定时抓取页面（SHA-256 硬过滤，内容无变化不跑模型），本地判定异动，触发后带证据投递目标会话；**视觉模式**经截图 + 端侧 OCR 盯分时图等图形页；判定样本自动沉淀并支持 JSONL 导出（离线微调闭环的输入）。
+- **游戏 Agent**：新工具 `game_play`——有界感知→决策→执行循环，按设备档位选引擎（真 GPU 用 Qwen3 生成、其余用 Laya choice），卡住/低置信时把状态交回主模型。
+- **插件/Agent 市场**：用户插件面板新增「市场」入口，源为仓库 `marketplace/` 目录（GitHub 直连 + jsdelivr 镜像）；缓存 + 版本更新提示 + 扩展兼容性门槛；含飞书 CLI 下载位与「盯盘哨兵」示例预设。
+- **MCP Streamable HTTP**：本地桥新规范协议（POST /mcp）与 stdio 并存，MCP 工具面新增 market_list / market_install。
+
+### Changed
+
+- **网页截图默认开启**；`video_index` 新增 `scan` 动作（按时间步长逐帧调用本地模型读全片）。
+- **转写推送驱动**：对话/轨迹改由引擎事件推送刷新（防抖合并，停止即终拉），常驻轮询降为 30 秒兜底；纯图片工具结果在对话内直接渲染。
+- 会话消息气泡增加复制按钮；Agent 打开的标签页自动收进「Agent」标签组；按用户问题自动路由 Agent 预设。
+- 本地桥 MCP 新增 Streamable HTTP 传输与 initialize 握手。
+
+### Fixed
+
+- 哨兵/游戏的页面读写不再经 CDP 调试器（后台检查与代理调试会话互斥导致的 canceled_by_user 失败）。
+- 超大工具结果转存附件的阈值配置键修正（此前静默禁用截断）。
+- 侧栏稳定性：历史页签名跳过全量重渲染、Mux 帧去重复解析、空闲轮询降频。
+
 # Changelog
 
 All notable changes to OpenBrowserHarness are documented here. The format
