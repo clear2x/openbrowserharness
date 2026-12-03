@@ -65,7 +65,7 @@ const BUTTON = { index: 0, tag: 'button', text: '得分' }
 
 describe('playGame', () => {
   it('refuses with the download recommendation when no engine is installed', async () => {
-    const env = fakeHost({ recommendation: { reasonZh: '建议安装 Laya 决策模型', downloadSuggestionId: 'decision-laya-mm' }, extractions: [] })
+    const env = fakeHost({ recommendation: { reasonZh: '建议安装 Laya 决策模型', downloadSuggestionId: 'decision-laya-mm-int8' }, extractions: [] })
     const outcome = await playGame(env, 'https://game.example/', 5)
     expect(outcome.ok).toBe(false)
     expect(outcome.stopReason).toBe('model-missing')
@@ -109,9 +109,9 @@ describe('playGame', () => {
     expect(env.decideCalls[0]?.options['2']).toBe('重开')
   })
 
-  it('hands the state back on a low-confidence abstain', async () => {
+  it('hands the state back on a low-confidence abstain (int8 engine id)', async () => {
     const env = fakeHost({
-      recommendation: { recommendedId: 'decision-laya-mm', reasonZh: '已就绪' },
+      recommendation: { recommendedId: 'decision-laya-mm-int8', reasonZh: '已就绪' },
       extractions: [{ text: '游戏', actions: [BUTTON] }],
       decideChoice: { chosenKey: '1', chosenProb: 0.4, escalateProb: 0.7 },
       tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],

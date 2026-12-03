@@ -110,7 +110,7 @@ async function decideAction(
     if (picked !== undefined) return { action: picked, engine: 'chat' }
     return { action: undefined, reason: `生成模型回复无法解析为候选编号：「${answer.slice(0, 40)}」` }
   }
-  if (engineId === 'decision-laya-mm') {
+  if (engineId === 'decision-laya-mm' || engineId === 'decision-laya-mm-int8') {
     const outcome = await host.decideChoice(state.text, instruction, options)
     if (outcome.escalateProb >= 0.5) {
       return { action: undefined, reason: `本地模型弃权（escalate=${String(outcome.escalateProb)}）` }

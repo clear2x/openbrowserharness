@@ -69,6 +69,32 @@ export const LAYA_MM_DECISION_SPEC: ModelSpec = {
   ],
 }
 
+/**
+ * The int8-quantized export of the same checkpoint (the default decision
+ * install): dynamic int8 matmul weights remove the fp16→fp32 weight-widening
+ * spike that makes the fp16 graph a ~1.3GB resident and eviction-prone under
+ * memory pressure. The graph inputs/outputs are identical. The onnx artifact
+ * rides this repo's GitHub release (release assets serve no CORS headers, so
+ * no generic mirror exists; extension pages fetch them under the manifest's
+ * host permissions); the tokenizer files stay on the HF mirrors.
+ */
+export const LAYA_MM_DECISION_INT8_SPEC: ModelSpec = {
+  modelId: 'decision-laya-mm-int8',
+  origin: 'https://huggingface.co',
+  mirrorOrigin: 'https://hf-mirror.com',
+  files: [
+    {
+      name: 'model.onnx',
+      remotePath: 'https://github.com/clear2x/openbrowserharness/releases/download/laya-models-v1/laya-mm-multilingual-int8.onnx',
+      bytes: 912_897_949,
+    },
+    { name: 'tokenizer.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer.json', bytes: 34_363_188 },
+    { name: 'tokenizer_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer_config.json', bytes: 524 },
+    { name: 'rl_agent_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/rl_agent_config.json', bytes: 472 },
+    { name: 'onnx_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/onnx_config.json', bytes: 428 },
+  ],
+}
+
 /** Download failure with a stable code for the card and probes. */
 export class ModelDownloadError extends Error {
   readonly code: 'MODEL_FETCH_FAILED' | 'MODEL_SIZE_MISMATCH'

@@ -19,8 +19,32 @@ import type { LayaQuestion, LayaTokenizerFace } from './laya-sequence.ts'
 ort.env.wasm.wasmPaths = './ort/'
 ort.env.wasm.numThreads = 1
 
-/** The installed model directory layout (models.ts's publication layout). */
-const MODEL_DIR = ['decision-laya-mm']
+/**
+ * The installed model directory, resolved at load time: the int8 quantized
+ * install wins (the default row), the fp16 export is the fallback. Both
+ * graphs share inputs/outputs and tokenizer, so nothing downstream branches
+ * on the choice. The resolution caches with the session; unloading resets it
+ * so a fresh install is picked up on the next load.
+ */
+const DECISION_MODEL_IDS = ['decision-laya-mm-int8', 'decision-laya-mm'] as const
+let resolvedDir: string[] | undefined
+
+async function resolveModelDir(): Promise<string[]> {
+  if (resolvedDir !== undefined) return resolvedDir
+  const store = opfsModelStore()
+  for (const id of DECISION_MODEL_IDS) {
+    // `exists` is optional on the store face; a store without it cannot
+    // answer and resolution falls through to the canonical fp16 directory.
+    if (store.exists !== undefined && await store.exists([id, 'manifest.json'])) {
+      resolvedDir = [id]
+      return resolvedDir
+    }
+  }
+  // Nothing installed: read from the canonical id so the missing-artifact
+  // error keeps the generic install hint.
+  resolvedDir = ['decision-laya-mm']
+  return resolvedDir
+}
 
 /** Session options: CPU tier beside the agent host, same as OCR. */
 const SESSION_OPTIONS: ort.InferenceSession.SessionOptions = {
@@ -30,7 +54,7 @@ const SESSION_OPTIONS: ort.InferenceSession.SessionOptions = {
 
 /** Read one installed artifact, failing with the model-not-installed code. */
 async function artifact(name: string): Promise<Uint8Array> {
-  const bytes = await opfsModelStore().get([...MODEL_DIR, name])
+  const bytes = await opfsModelStore().get([...await resolveModelDir(), name])
   if (bytes === undefined || bytes.byteLength < 64) {
     throw new ModelDownloadError(`模型文件缺失或损坏：${name}（请先在服务面板安装本地决策模型）`, 'MODEL_FETCH_FAILED')
   }
@@ -228,10 +252,11 @@ export async function runDecisionChoice(stateText: string, instruction: string, 
   }
 }
 
-/** Release the session and tokenizer inside the worker. */
+/** Release the session and tokenizer inside the worker (resetting the dir resolution). */
 export function unloadDecisionStack(): void {
   session = undefined
   layaTok = undefined
+  resolvedDir = undefined
 }
 
 /**

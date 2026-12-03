@@ -110,7 +110,7 @@ async function handle(request: WorkerRequest): Promise<unknown> {
       if (request.modelId === 'embed-e5-small') unloadEmbedPipeline()
       else if (request.modelId === 'caption-smolvlm2-256m') unloadCaptionStack()
       else if (request.modelId === 'asr-whisper-base') unloadAsrPipeline()
-      else if (request.modelId === 'decision-laya-mm') unloadDecisionStack()
+      else if (request.modelId === 'decision-laya-mm' || request.modelId === 'decision-laya-mm-int8') unloadDecisionStack()
       else if (request.modelId === 'chat-qwen3-06b') unloadGeneratePipeline()
       return { unloaded: true }
     case 'embed': {
