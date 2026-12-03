@@ -25,4 +25,4 @@ A fresh GitHub clone is the complete project: `pnpm install`, `pnpm run build:li
 ## Related
 
 - [DeepSeek Harness upstream](https://github.com/deepseek-ai/deepseek-harness)
-- [PRIVACY.md](../../../../PRIVACY.md), [SECURITY.md](../../../../SECURITY.md)
+- [PRIVACY.md](../../../../docs/PRIVACY.md), [SECURITY.md](../../../../SECURITY.md)

@@ -14,7 +14,7 @@
 
 [![CI](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml/badge.svg)](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/clear2x/openbrowserharness)](LICENSE) ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524.9-339933?logo=node.js&logoColor=white) ![Status](https://img.shields.io/badge/Status-%E5%BC%80%E5%8F%91%E8%80%85%E9%A2%84%E8%A7%88-orange)
 
-[📖 文档站](https://openbrowserharness.opmio.app) · [📦 安装](#install) · [🚀 快速开始](#quickstart) · [🛡️ 安全须知](#safety) · [🤝 参与贡献](#contributing) · **English** → [README.en.md](README.en.md)
+[📖 文档站](https://openbrowserharness.opmio.app) · [📦 安装](#install) · [🚀 快速开始](#quickstart) · [🛡️ 安全须知](#safety) · [🤝 参与贡献](#contributing) · **English** → [README.en.md](docs/README.en.md)
 
 <img src="docs/assets/readme-showcase.png" width="860" alt="四格展示：欢迎页、对话任务（打开页面并三点总结）、斜杠技能菜单、定时任务自动化面板" />
 
@@ -96,7 +96,7 @@ pnpm run build:extension
 
 ## 🛡️ 安全须知
 
-本扩展在你的 API Key 与登录态下驱动**真实网页**。交给它任务前先读 [SAFETY.zh.md](zh/SAFETY.md)：agent 会在你指定的页面上点击、输入、提交——包括登录状态下的不可逆操作（下单、发帖、支付）。先在一次性页面上试，信任一个任务前把权限档位保持在**每次确认**，事后回看会话日志。模型供应商能看到 agent 发送的内容；除此之外没有任何遥测。
+本扩展在你的 API Key 与登录态下驱动**真实网页**。交给它任务前先读 [SAFETY.zh.md](docs/zh/SAFETY.md)：agent 会在你指定的页面上点击、输入、提交——包括登录状态下的不可逆操作（下单、发帖、支付）。先在一次性页面上试，信任一个任务前把权限档位保持在**每次确认**，事后回看会话日志。模型供应商能看到 agent 发送的内容；除此之外没有任何遥测。
 
 <a id="layout"></a>
 
@@ -135,7 +135,7 @@ OpenBrowserHarness/
 
 ## 📄 许可证
 
-[MIT](LICENSE)——第三方声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。扩展隐私说明：[PRIVACY.md](PRIVACY.md)。
+[MIT](LICENSE)——第三方声明见 [THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。扩展隐私说明：[PRIVACY.md](docs/PRIVACY.md)。
 
 ---
 

@@ -25,4 +25,4 @@ OpenBrowserHarness 是一个**独立项目**：基于 dsh 的浏览器智能体�
 ## 相关
 
 - [DeepSeek Harness 上游](https://github.com/deepseek-ai/deepseek-harness)
-- [PRIVACY.md](../../../../../PRIVACY.md)、[SECURITY.md](../../../../../SECURITY.md)
+- [PRIVACY.md](../../../../../docs/zh/PRIVACY.md)、[SECURITY.md](../../../../../SECURITY.md)

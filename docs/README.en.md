@@ -12,7 +12,7 @@ Open-source browser-agent extension (Chrome / Edge MV3) · powered by the [DeepS
 
 [![Chrome Web Store](https://img.shields.io/badge/Chrome%20Web%20Store-Live-4285F4?logo=googlechrome&logoColor=white)](https://chromewebstore.google.com/detail/openbrowserharness/bleodidoeedilojmbklkcbelamehbimj) [![Microsoft Edge Add-ons](https://img.shields.io/badge/Microsoft%20Edge%20Add--ons-Live-0078D7?logo=microsoftedge&logoColor=white)](https://microsoftedge.microsoft.com/addons/detail/hfhgnobjheiffkedldooeehanpamocni) [![GitHub Release](https://img.shields.io/github/v/release/clear2x/openbrowserharness)](https://github.com/clear2x/openbrowserharness/releases/latest)
 
-[![CI](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml/badge.svg)](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/clear2x/openbrowserharness)](LICENSE) ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524.9-339933?logo=node.js&logoColor=white) ![Status](https://img.shields.io/badge/Status-developer%20preview-orange)
+[![CI](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml/badge.svg)](https://github.com/clear2x/openbrowserharness/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/clear2x/openbrowserharness)](../LICENSE) ![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A524.9-339933?logo=node.js&logoColor=white) ![Status](https://img.shields.io/badge/Status-developer%20preview-orange)
 
 [📖 Docs site](https://openbrowserharness.opmio.app) · [📦 Install](#install) · [🚀 Quick start](#quickstart) · [🛡️ Safety](#safety) · [🤝 Contributing](#contributing) · **简体中文** → [README.md](README.md)
 
@@ -47,7 +47,7 @@ OpenBrowserHarness is an open-source **browser-agent extension**: a full agent h
 | 🔌 **Bring your own model** | DeepSeek, 智谱 BigModel / GLM Coding Plan, and any OpenAI-compatible, Anthropic-protocol, or local Ollama endpoint. Keys stay in local extension storage. |
 | 📚 **Site learning · `/learn-site`** | One command mechanically learns a site's same-origin pages into a cheat sheet that enters the model context whenever that site is the active tab. |
 | 🔐 **You stay in control** | Three permission tiers (ask every action / ask on changes / full access), per-action approval cards, session logs exportable for audit. |
-| 🧰 **dsh feature set** | Skills, plan mode, goals/todos, subagents, session persistence — inherited from the harness (see [docs](docs)). |
+| 🧰 **dsh feature set** | Skills, plan mode, goals/todos, subagents, session persistence — inherited from the harness (see [docs](..)). |
 
 <a id="preview"></a>
 
@@ -90,7 +90,7 @@ pnpm run build:extension
 
 Then in Chrome/Edge: open `edge://extensions` (or `chrome://extensions`), enable **Developer mode**, **Load unpacked**, and select `apps/extension/dist`.
 
-Store-listing materials (copy, permission justifications, screenshots) live in [docs/store](docs/store/listing.md).
+Store-listing materials (copy, permission justifications, screenshots) live in [docs/store](store/listing.md).
 
 <a id="quickstart"></a>
 
@@ -112,7 +112,7 @@ This extension drives **real browser pages** under your API keys and login state
 
 ## 🗂️ Repository layout
 
-The dsh monorepo layout is preserved — see [AGENTS.md](AGENTS.md) for the map. The extension lives in [`apps/extension`](apps/extension/README.md); everything under `packages/` and `vendor/` is the inherited harness. The sibling `apps/` directories (`desktop`, `web`, `cli`) and their docs describe the upstream desktop/server deployments and are inherited as-is — the extension does not use them, and some references in them (download hosts, release pipelines) point at upstream infrastructure.
+The dsh monorepo layout is preserved — see [AGENTS.md](../AGENTS.md) for the map. The extension lives in [`apps/extension`](../apps/extension/README.md); everything under `packages/` and `vendor/` is the inherited harness. The sibling `apps/` directories (`desktop`, `web`, `cli`) and their docs describe the upstream desktop/server deployments and are inherited as-is — the extension does not use them, and some references in them (download hosts, release pipelines) point at upstream infrastructure.
 
 ```text
 OpenBrowserHarness/
@@ -133,19 +133,19 @@ OpenBrowserHarness/
 
 - Forked from [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness) at `0.1.0-rc.5`; upstream is tracked as the `upstream` remote.
 - Internal workspace packages keep their inherited `@deepseek-ai/dsh-*` names (identifiers only — nothing here is published to npm by this project).
-- Upstream modifications made for the extension host are logged in [vendor/README.md](vendor/README.md) (vendored Cordis) and the `.agents/notes/` tree.
+- Upstream modifications made for the extension host are logged in [vendor/README.md](../vendor/README.md) (vendored Cordis) and the `.agents/notes/` tree.
 
 <a id="contributing"></a>
 
 ## 🤝 Contributing
 
-Issues and PRs are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) (中文: [CONTRIBUTING.zh.md](CONTRIBUTING.md)) first: non-trivial changes attach an Agent Note recording the decision rationale in the same PR, and documents are maintained as bilingual pairs.
+Issues and PRs are welcome! Read [CONTRIBUTING.md](../CONTRIBUTING.md) (中文: [CONTRIBUTING.zh.md](../CONTRIBUTING.md)) first: non-trivial changes attach an Agent Note recording the decision rationale in the same PR, and documents are maintained as bilingual pairs.
 
 <a id="license"></a>
 
 ## 📄 License
 
-[MIT](LICENSE) — with third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Privacy notes for the extension: [PRIVACY.md](PRIVACY.md).
+[MIT](../LICENSE) — with third-party notices in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Privacy notes for the extension: [PRIVACY.md](PRIVACY.md).
 
 ---
 
