@@ -306,10 +306,10 @@ download_file 失败时回落 write 工具写文件（已选本地文件夹写 /
     },
   },
   {
-    revision: 3,
+    revision: 4,
     record: {
       name: 'bili-up-digest',
-      description: 'B 站 UP 主动态批量查看：逐个打开多个 UP 主的空间动态页，视频条目必读内容（元数据+字幕/热评合成摘要），可配定时任务做增量监控。',
+      description: 'B 站 UP 主动态批量查看：逐个打开多个 UP 主的空间动态页，视频条目强制调用本地模型逐帧阅读内容，可配定时任务做增量监控。',
       whenToUse: '用户要求「看看/总结/监控某些 UP 主的最新动态/投稿」，要求批量过一遍多个 UP 主，或要求定时检查更新时；输入是 UP 主 UID 列表或 space 链接。',
       content: `# B 站 UP 主动态批量查看（bili-up-digest）
 
@@ -343,16 +343,16 @@ download_file 失败时回落 write 工具写文件（已选本地文件夹写 /
 })()
 \`\`\`
 
-## 视频内容必读（视频条目不可跳过）
+## 视频内容必读（视频条目不可跳过，必须逐帧阅读）
 
-动态里的视频条目（link 含 /video/BV…）逐个打开读内容，合成摘要：
+动态里的视频条目（link 含 /video/BV…）逐个打开并**强制逐帧阅读内容**，不得只看标题/简介下结论：
 1. \`tabs_open\` 打开视频页，等 2-3 秒，page_evaluate 读页面元数据对象：
 \`\`\`
 (() => { const v = window.__INITIAL_STATE__?.videoData ?? {}; return { bvid: v.bvid, title: v.title, desc: (v.desc || "").slice(0, 500), durationSec: v.duration, tname: v.tname?.name ?? v.tname, pubdate: v.pubdate, up: v.owner?.name } })()
 \`\`\`
-2. 字幕：读播放器字幕面板可得性（页面已有字幕 DOM/数据时提取文本，取前 60 段拼接）；页面没有现成字幕数据时跳过，不要自己另发接口请求。
+2. **强制逐帧阅读画面与字幕**：调用 \`video_index(action="scan", url="<视频页URL>", intervalSec=15)\` 通过插件本地模型（PP-OCRv4-mobile / SmolVLM2-256M）按时间步长逐帧读取全片画面、字幕、PPT/板书与图表数据，确保不遗漏关键观点；若需细看某帧图表细节，可追加 \`video_index(action="zoom", url="<视频页URL>", timestampMs=...)\`。如果本地模型未安装导致报错，如实告知用户到「服务 → 本地 AI」安装模型，不得静默跳过视频内容。
 3. 热评：滚动评论区两屏，等渲染后读评论 DOM（作者+点赞+文本，取点赞前 8 条）。
-4. 摘要 = 标题 + 简介 + 字幕要点（可得时）+ 热评风向，3-5 句；字幕与热评不可得时基于简介如实说明「未能读取字幕/评论」。
+4. 摘要 = 逐帧阅读到的核心观点与数据（附关键时间点）+ 标题/简介 + 热评风向，3-5 句；绝不允许未看视频内容就凭标题猜测。
 
 ## 批量多 UP（通用能力）
 

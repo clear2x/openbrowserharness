@@ -16,6 +16,7 @@ export const TJS_REPO_BY_MODEL_ID: Readonly<Record<string, string>> = {
   'embed-e5-small': 'Xenova/multilingual-e5-small',
   'caption-smolvlm2-256m': 'HuggingFaceTB/SmolVLM2-256M-Video-Instruct',
   'asr-whisper-base': 'Xenova/whisper-base',
+  'chat-qwen3-06b': 'onnx-community/Qwen3-0.6B-ONNX',
 }
 
 /** Whether a catalog id is backed by `@huggingface/transformers`. */

@@ -16,6 +16,9 @@ export const AI_LOCAL_LABEL_KEYS: Readonly<Record<string, ShellLocaleKey>> = {
   'caption-smolvlm2-256m': 'aiLocal.model.captionSmolvlm2',
   'asr-whisper-base': 'aiLocal.model.asrWhisperBase',
   'asr-whisper-small': 'aiLocal.model.asrWhisperSmall',
+  'decision-laya-mm': 'aiLocal.model.decisionLayaMm',
+  'chat-qwen3-06b': 'aiLocal.model.chatQwen3',
+  'decision-startlux-08b': 'aiLocal.model.decisionStartlux',
 }
 
 /** Dictionary key of each catalog row's purpose, by model id. */
@@ -25,4 +28,7 @@ export const AI_LOCAL_PURPOSE_KEYS: Readonly<Record<string, ShellLocaleKey>> = {
   'caption-smolvlm2-256m': 'aiLocal.purpose.caption',
   'asr-whisper-base': 'aiLocal.purpose.asrBase',
   'asr-whisper-small': 'aiLocal.purpose.asrSmall',
+  'decision-laya-mm': 'aiLocal.purpose.decision',
+  'chat-qwen3-06b': 'aiLocal.purpose.chat',
+  'decision-startlux-08b': 'aiLocal.purpose.startlux',
 }

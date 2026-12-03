@@ -117,7 +117,7 @@ import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/clie
 import type { PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 // Brings the ctx.theme service typing + 'theme/change' event declaration.
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { MARKDOWN_CSS, MarkdownView } from './markdown-view.tsx'
@@ -623,6 +623,12 @@ function usePendingCount(ctx: ClientContext | undefined, sessionId: string): num
   const [count, setCount] = useState(0)
   useEffect(() => {
     if (ctx === undefined) return undefined
+    // The fresh-session sentinel never materializes a binding, so polling it
+    // would tick forever for nothing.
+    if (sessionId === NEW_SESSION_ID) {
+      setCount(0)
+      return undefined
+    }
     setCount(0)
     let off: (() => void) | undefined
     // Declared before the interval it clears: attach() self-stops the poll
@@ -773,7 +779,8 @@ class SlotErrorBoundary extends Component<
 // ── conversation view (extension-native; replaces dsh's ConversationRoot) ──
 
 /** One content block off the durable log, as this view reads it (all-optional wire view). */
-interface BlockData {
+/** One content block of a wire message (the view's slice of the log blocks). */
+export interface BlockData {
   type?: string
   text?: string
   /** tool-call block: provider call id + tool name + raw JSON arguments. */
@@ -784,6 +791,8 @@ interface BlockData {
   toolCallId?: string
   isError?: boolean
   content?: BlockData[]
+  /** image block: the durable attachment reference (session.attachment reads its bytes). */
+  attachment?: { attachmentId?: unknown; mediaType?: unknown }
 }
 
 /** Event `data` payload fields this view consumes (wire view of `SessionEventMap`). */
@@ -814,6 +823,58 @@ interface EventData {
   kind?: string
   /** `command/done`: the handler's verbatim outcome text. */
   text?: string
+}
+
+/** Settled outcome of one `command/run` row, keyed by its commandId. */
+/** One image attachment a tool result carries, resolved for display. */
+export interface ToolResultImage {
+  attachmentId: string
+  mediaType: string
+}
+
+/**
+ * The image attachments one tool-result content carries (page_screenshot /
+ * sense_now / video_index zoom payloads): the result's whole payload when no
+ * text part exists.
+ * @param content - the tool-result block's content parts.
+ * @returns the image references in order; defaults unspecified media types to PNG.
+ */
+export function toolResultImages(content: BlockData[] | undefined): ToolResultImage[] {
+  if (!Array.isArray(content)) return []
+  return content
+    .filter(part => part.type === 'image' && typeof part.attachment?.attachmentId === 'string')
+    .map(part => ({
+      attachmentId: String(part.attachment?.attachmentId),
+      mediaType: typeof part.attachment?.mediaType === 'string' ? part.attachment.mediaType : 'image/png',
+    }))
+}
+
+/**
+ * Append-only page identity for the history poll: equal signature means the
+ * fetched page equals the rendered one, so the caller skips the state write
+ * (a full-transcript re-render) entirely.
+ * @param sessionId - the polled session.
+ * @param events - the fetched history page.
+ * @returns the signature string.
+ */
+export function historyPageSignature(sessionId: string, events: readonly SessionEventData[]): string {
+  return events.length === 0
+    ? `${sessionId}|empty`
+    : `${sessionId}|${String(events.length)}|${String(events[0]?.event.seq)}|${String(events[events.length - 1]?.event.seq)}`
+}
+
+/**
+ * The one-line summary a `tool/result` card shows: the text detail's digest,
+ * an image-count line for image-only results (screenshot/sense_now/zoom),
+ * and '' to let the card fall back to done/failed.
+ * @param detail - the result's joined text.
+ * @param imageCount - how many committed images the result carries.
+ * @returns the summary line ('' falls back to the status word).
+ */
+export function toolResultSummary(detail: string, imageCount: number): string {
+  if (detail !== '') return summarize(detail)
+  if (imageCount > 0) return shellT()('shell.transcript.imageResult', { count: imageCount })
+  return ''
 }
 
 /** Settled outcome of one `command/run` row, keyed by its commandId. */
@@ -918,6 +979,29 @@ function summarize(text: string, max = 160): string {
 // Icons draw from icons.tsx (one home per SVG path, shared with the composer bar).
 
 // ── clipboard chip (shared by reply copy + error copy) ──
+
+/**
+ * Coalesce a burst of pushes into one trailing callback fire: a live turn
+ * emits dozens of `session/event` frames per second, and each burst should
+ * cost exactly one history fetch, not one per frame. Exported for the
+ * push-refresh tests.
+ */
+export function createDebouncedBurst(delayMs: number, fire: () => void): { push(): void; dispose(): void } {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return {
+    push(): void {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = setTimeout(() => {
+        timer = undefined
+        fire()
+      }, delayMs)
+    },
+    dispose(): void {
+      if (timer !== undefined) clearTimeout(timer)
+      timer = undefined
+    },
+  }
+}
 
 /**
  * Small action chip writing `getText()` to the clipboard, flipping to a
@@ -1039,7 +1123,9 @@ export const SHELL_CSS = `
 ::-webkit-scrollbar-thumb{background:var(--dsw-alias-scrollbar-bg-l2,rgba(127,127,127,.32));border-radius:10px;border:3px solid transparent;background-clip:content-box}
 ::-webkit-scrollbar-thumb:hover{background-color:var(--dsw-alias-scrollbar-hover-l2,rgba(127,127,127,.5))}
 /* transcript bubbles */
-.dshx-userrow{display:flex;justify-content:flex-end;margin:12px 0}
+/* the user row stacks bubble + hover actions in one right-aligned column so
+   the 复制 chip can sit under the bubble without shifting it */
+.dshx-userrow{display:flex;flex-direction:column;align-items:flex-end;margin:12px 0}
 /* view strip — the SidePanel's conversation view tabs (对话 / 轨迹), the
    counterpart of the desktop conversation header's tab ring. Slim segmented
    row above the transcript area; hidden entirely while ui-trajectory has no
@@ -1107,10 +1193,14 @@ export const SHELL_CSS = `
 .dshx-assistant{position:relative;margin:12px 0;font-size:13px;display:flex;flex-direction:column;gap:8px}
 .dshx-msgactions{opacity:0;margin-top:-4px;display:flex;transition:opacity .15s ease}
 .dshx-assistant:hover>.dshx-msgactions,.dshx-assistant:focus-within>.dshx-msgactions{opacity:1}
+.dshx-userrow:hover>.dshx-msgactions,.dshx-userrow:focus-within>.dshx-msgactions{opacity:1}
 /* collapsible cards: reasoning / tool-call / tool-result */
 .dshx-card{margin:0;padding:4px 8px;border-radius:10px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05))}
 .dshx-res{--edge:var(--dsw-alias-state-success-primary,#16a34a);border-left:3px solid var(--edge);background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.04))}
 .dshx-res.iserr{--edge:var(--dsw-alias-state-error-primary,#dc2626)}
+/* tool-result image cell: committed screenshots/zoom frames rendered inline */
+.dshx-resimg{display:block;max-width:100%;max-height:180px;border-radius:8px;margin:6px 4px 2px}
+.dshx-resimg-pending{width:120px;height:68px;background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.06))}
 .dshx-summary{cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;gap:8px;min-width:0;padding:4px;border-radius:6px;font-size:12px;color:var(--dsw-alias-label-secondary,#888);transition:background .15s ease}
 .dshx-summary::-webkit-details-marker{display:none}
 .dshx-summary:hover{background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.05))}
@@ -1333,6 +1423,11 @@ body[data-ds-dark-theme] .dshx-send:not(:disabled){color:var(--dsw-static-neutra
 .dshx-railsearch:focus-visible{outline:none;border-color:color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 55%,transparent);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 30%,transparent)}
 .dshx-railsessions{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:2px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-scrollbar-bg-l2,rgba(127,127,127,.35)) transparent}
 .dshx-railsession{position:relative;display:flex;align-items:center;gap:2px;border-radius:8px}
+/* per-row running spinner: combines the 20 s session.list tick with the
+   live 1.5 s status poll of the current session (currentRunning) */
+.dshx-railspin{flex:none;width:12px;height:12px;border-radius:50%;border:2px solid var(--dsw-alias-border-l2,rgba(0,0,0,.15));border-top-color:var(--dsw-alias-brand-primary,#4c7dfd);animation:dshx-spin .8s linear infinite}
+@keyframes dshx-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.dshx-railspin{animation:none}}
 .dshx-railsession-main{flex:1;min-width:0;display:flex;align-items:center;gap:6px;padding:6px 8px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-primary,#171717);cursor:pointer;text-align:left}
 .dshx-railsession-main:hover{background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.05))}
 .dshx-railsession.is-active .dshx-railsession-main{background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.06))}
@@ -1854,11 +1949,18 @@ function SessionMenu({ sessions, currentId, onSelect, onOpen, onRename, onDelete
 
 // ── transcript pieces ──
 
-/** User message: right-aligned bubble on the static DeepSeek blue (theme-invariant). */
+/**
+ * User message: right-aligned bubble on the static DeepSeek blue
+ * (theme-invariant), with a hover/focus 复制 chip under the bubble.
+ */
 function UserBubble({ text }: { text: string }): JSX.Element {
+  const t = useShellT()
   return (
     <div className="dshx-userrow">
       <div className="dshx-userbubble">{text}</div>
+      <div className="dshx-msgactions">
+        <CopyChip label={t('shell.transcript.copy')} copiedLabel={t('shell.transcript.copied')} getText={() => text} />
+      </div>
     </div>
   )
 }
@@ -1891,16 +1993,50 @@ function ToolCallCard({ name, argumentsJson }: { name: string; argumentsJson: st
   )
 }
 
+/** Fetched data URLs per session+attachment — history re-renders must not refetch bytes. */
+const toolImageUrlCache = new Map<string, string>()
+
+/**
+ * One committed tool-result image (screenshot, sense_now sheet, zoom frame):
+ * fetched once through the session-authorized attachment read, then cached.
+ * A refused read leaves the slot empty without failing the card.
+ */
+function ToolResultImageCell({ sessionId, image }: { sessionId: string; image: ToolResultImage }): JSX.Element {
+  const cacheKey = `${sessionId}:${image.attachmentId}`
+  const [src, setSrc] = useState<string | undefined>(toolImageUrlCache.get(cacheKey))
+  useEffect(() => {
+    if (src !== undefined) return
+    let alive = true
+    void rpc('session.attachment', { sessionId, attachmentId: image.attachmentId }).then((result) => {
+      if (!alive || !result.ok) return
+      const value = result.value as { data?: string } | undefined
+      const data = value?.data
+      if (typeof data !== 'string' || data === '') return
+      const url = `data:${image.mediaType};base64,${data}`
+      toolImageUrlCache.set(cacheKey, url)
+      setSrc(url)
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [cacheKey, image.attachmentId, image.mediaType, sessionId, src])
+  if (src === undefined) return <div className="dshx-resimg dshx-resimg-pending" />
+  return <img className="dshx-resimg" src={src} alt="" />
+}
+
 /**
  * Completed tool call: status-colored collapsible card with a one-line summary.
  * The 详情 chip opens the shell details aside with this call's full material
  * (preventDefault keeps the chip from toggling the card's own expansion).
+ * Committed images ride the card body — screenshot/sense_now/zoom results have
+ * no text at all, and dropping them left those results invisible. Exported for
+ * the transcript-display regression tests.
  */
-function ToolResultCard({ name, ok, summary, detail, onOpenDetail }: {
+export function ToolResultCard({ name, ok, summary, detail, images, sessionId, onOpenDetail }: {
   name: string
   ok: boolean
   summary: string
   detail: string
+  images: ToolResultImage[]
+  sessionId: string
   onOpenDetail: () => void
 }): JSX.Element {
   const t = useShellT()
@@ -1925,6 +2061,7 @@ function ToolResultCard({ name, ok, summary, detail, onOpenDetail }: {
         <span className="dshx-chevron"><ChevronDownIcon size={12} /></span>
       </summary>
       {detail !== '' && <pre className="dshx-pre">{detail}</pre>}
+      {images.map(image => <ToolResultImageCell key={image.attachmentId} sessionId={sessionId} image={image} />)}
     </details>
   )
 }
@@ -2034,7 +2171,8 @@ function EmptyState(): JSX.Element {
 }
 
 /** Render one session event; unrendered kinds return null. */
-function EventBubble({ event, calls, commands, running, retryText, onRetry, onOpenToolDetail }: {
+function EventBubble({ sessionId, event, calls, commands, running, retryText, onRetry, onOpenToolDetail }: {
+  sessionId: string
   event: SessionEventData
   calls: Map<string, { name: string; arguments: string }>
   commands: Map<string, CommandDoneView>
@@ -2100,12 +2238,16 @@ function EventBubble({ event, calls, commands, running, retryText, onRetry, onOp
       const name = call?.name ?? 'tool'
       const ok = d.error === undefined && block.isError !== true
       const detail = (block.content ?? []).filter(part => part.type === 'text').map(part => part.text ?? '').join('\n').trim()
+      const images = toolResultImages(block.content)
+      const summary = toolResultSummary(detail, images.length)
       return (
         <ToolResultCard
           name={name}
           ok={ok}
-          summary={summarize(detail)}
+          summary={summary}
           detail={detail}
+          images={images}
+          sessionId={sessionId}
           onOpenDetail={() => {
             onOpenToolDetail({
               callId: block.toolCallId as string,
@@ -2245,12 +2387,14 @@ function RailWorkspaceSection({ sessionKey }: { sessionKey: string }): JSX.Eleme
  * exists per document.
  */
 function SessionRail({
-  sessions, currentId, onSelect, onNewSession, onRename, onDelete, onClearAll,
+  sessions, currentId, currentRunning, onSelect, onNewSession, onRename, onDelete, onClearAll,
   pluginsOpen, servicesOpen, automationOpen, updateAvailable,
   onOpenPlugins, onOpenServices, onOpenAutomation, settingsMount,
 }: {
   sessions: SessionSummary[]
   currentId: string
+  /** Live running state of the current session (the 1.5 s status poll). */
+  currentRunning: boolean
   onSelect: (sessionId: string) => void
   onNewSession: () => void
   onRename: (sessionId: string, title: string) => void
@@ -2379,6 +2523,9 @@ function SessionRail({
                   if (!current) onSelect(item.sessionId)
                 }}
               >
+                {(item.running === true || (current && currentRunning)) && (
+                  <span className="dshx-railspin" role="img" aria-label={t('shell.rail.sessionRunning')} />
+                )}
                 <span className="dshx-railsession-title">{item.title ?? t('shell.rail.untitled')}</span>
                 <span className="dshx-railsession-time">{formatRelative(item.updatedAt)}</span>
               </button>
@@ -2441,11 +2588,14 @@ function SessionRail({
 
 /**
  * The conversation area: reads `session.history` for the active session over
- * the bridge Port and renders the event log as a chat transcript. Refreshes on
- * a 2 s poll while the engine streams (the simplification for live updates),
- * immediately whenever the parent sends a prompt (`refreshSeq` bump), and
- * re-reads from scratch when the active session changes; sticks to the bottom
- * while the reader is at the bottom.
+ * the bridge Port and renders the event log as a chat transcript. Updates are
+ * push-driven: the mux tap forwards the engine's `session/event` frames and
+ * the shell coalesces them into a `refreshSeq` bump (one fetch per burst,
+ * with the final `turn/end` frame pulling the settled page); `refreshSeq`
+ * also bumps on every send. A slow interval remains only as the safety net
+ * for frames lost across a Port reconnect gap; re-reads from scratch when
+ * the active session changes; sticks to the bottom while the reader is at
+ * the bottom.
  */
 function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, onOpenToolDetail, onEmptyChange }: {
   sessionId: string
@@ -2461,6 +2611,10 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
   const [loading, setLoading] = useState(true)
   const listRef = useRef<HTMLDivElement>(null)
   const stickToBottomRef = useRef(true)
+  /** Signature of the last rendered page — a session log is append-only, so
+      equal (session, count, first/last seq) means "nothing new": skipping the
+      state write avoids a full-transcript re-render on every idle poll. */
+  const pageSignatureRef = useRef('')
 
   const fetchEvents = useCallback(async () => {
     // The fresh-session sentinel has no history by definition: clear the
@@ -2468,6 +2622,7 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
     // refused read otherwise keeps it, which would leak a deleted session's
     // content after its delete fell back to the fresh start).
     if (sessionId === NEW_SESSION_ID) {
+      pageSignatureRef.current = ''
       setEvents([])
       setLoading(false)
       return
@@ -2475,7 +2630,12 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
     const result = await rpc('session.history', { sessionId })
     if (result.ok) {
       const value = result.value as HistoryValue | undefined
-      setEvents(value?.events ?? [])
+      const next = value?.events ?? []
+      const signature = historyPageSignature(sessionId, next)
+      if (signature !== pageSignatureRef.current) {
+        pageSignatureRef.current = signature
+        setEvents(next)
+      }
     }
     // A refused read (engine not up yet) keeps the previous transcript; the
     // next poll retries.
@@ -2488,10 +2648,13 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
     void fetchEvents()
   }, [fetchEvents, refreshSeq])
 
+  // Safety net only: live updates arrive through the mux push (the shell's
+  // debounced refreshSeq bumps); this slow tick reconciles frames lost across
+  // a Port reconnect gap.
   useEffect(() => {
     const timer = setInterval(() => {
       void fetchEvents()
-    }, 2000)
+    }, 30_000)
     return () => { clearInterval(timer) }
   }, [fetchEvents])
 
@@ -2507,8 +2670,8 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
     stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
   }
 
-  const calls = callIndex(events)
-  const commands = commandIndex(events)
+  const calls = useMemo(() => callIndex(events), [events])
+  const commands = useMemo(() => commandIndex(events), [events])
 
   // The full-page posture gates its hero on this phase; the fresh-session
   // sentinel is empty by definition, and a settled refused read keeps the
@@ -2538,6 +2701,7 @@ function ConversationView({ sessionId, refreshSeq, running, retryText, onRetry, 
       {events.map(row => (
         <EventBubble
           key={row.event.seq}
+          sessionId={sessionId}
           event={row}
           calls={calls}
           commands={commands}
@@ -2636,7 +2800,9 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
       clearInterval(timer)
     }
   }, [])
-  /** Bumped on every send so ConversationView refetches immediately. */
+  /** Bumped on every send so ConversationView refetches immediately, and
+      debounced by the mux tap's session/event frames so the transcript rides
+      the engine's push instead of a fixed poll. */
   const [sentSeq, setSentSeq] = useState(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   /** True between compositionstart/compositionend: an IME session is live, so Enter commits candidates instead of sending. */
@@ -2665,6 +2831,22 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
   // 新建任务) composes it into the session.create payload — the sentinel has
   // no agent, so agentPreset.select cannot run against it.
   const sentinelPresetRef = useRef<string | undefined>(undefined)
+
+  // Push-driven transcript refresh: the mux tap forwards every engine
+  // `session/event` frame here; bursts coalesce into one trailing sentSeq
+  // bump (one history fetch), replacing the old fixed poll.
+  useEffect(() => {
+    const ctx = shellCtx
+    if (ctx === undefined) return undefined
+    const burst = createDebouncedBurst(200, () => { setSentSeq(seq => seq + 1) })
+    const off = ctx.on('mux/session-event', (frame) => {
+      if (frame.sessionId === sessionId) burst.push()
+    })
+    return () => {
+      off()
+      burst.dispose()
+    }
+  }, [sessionId])
 
   useEffect(() => {
     const previous = workspaceSessionRef.current
@@ -3288,6 +3470,7 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
         <SessionRail
           sessions={sessions}
           currentId={sessionId}
+          currentRunning={running}
           onSelect={setSessionId}
           onNewSession={startNewSession}
           onRename={renameSession}

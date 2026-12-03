@@ -40,6 +40,13 @@ function coverageText(value: VideoIndexToolValue): string {
   return `；本地转写覆盖 0:00:00–${formatDuration(value.asrCoveredMs)}，其后 ${formatDuration(value.durationMs - value.asrCoveredMs)} 未转写（本机转写速度有限，该时段的内容无法从索引回答）`
 }
 
+/** Format local model invocations into a prominent trajectory badge. */
+function formatLocalModelsBadge(models: VideoIndexToolValue['localModels']): string {
+  if (models === undefined || models.length === 0) return ''
+  const parts = models.map(m => `${m.model} (${(m.durationMs / 1000).toFixed(1)}s${m.detail ? `, ${m.detail}` : ''})`)
+  return `[已调用本地模型: ${parts.join(' + ')}]`
+}
+
 /**
  * Render the model-visible text for one outcome.
  * @param value - the tool outcome.
@@ -50,6 +57,7 @@ export function renderText(value: VideoIndexToolValue): string {
     return `失败：${value.error ?? '未知原因'}`
   }
   const duration = value.durationMs === undefined ? '' : formatDuration(value.durationMs)
+  const modelBadge = formatLocalModelsBadge(value.localModels)
   switch (value.action) {
     case 'index':
       return `已建立索引：${value.title ?? ''}（时长 ${duration}，${value.utteranceCount ?? 0} 条台词，${value.chunkCount ?? 0} 个分块；字幕来源：${labelOf(value.subtitleSource)}${coverageText(value)}）\n索引键 ${value.videoKey ?? ''} —— 后续提问时把它作为 videoKey 参数传入。`
@@ -74,11 +82,32 @@ export function renderText(value: VideoIndexToolValue): string {
       const cited = value.frameId === undefined ? '' : `，帧证据编号 ${value.frameId}（引用画面证据时用它或给出时间点）`
       const ocr = value.ocrLines === undefined || value.ocrLines.length === 0
         ? ''
-        : `画面字幕（本地 OCR 读取）：${value.ocrLines.join(' / ')}。`
+        : `画面字幕（PP-OCRv4-mobile）：${value.ocrLines.join(' / ')}。`
       const described = value.caption === undefined || value.caption.length === 0
         ? ''
-        : `画面描述（本地模型）：${value.caption}`
-      return `画面帧已截取：[at ${at}]${size}${seeked}${cited}。${ocr}${described}`
+        : `画面描述（SmolVLM2-256M）：${value.caption}`
+      const prefix = modelBadge ? `${modelBadge}\n` : ''
+      return `${prefix}画面帧已截取：[at ${at}]${size}${seeked}${cited}。${ocr}${described}`
+    }
+    case 'scan': {
+      const frames = value.frames ?? []
+      const header = [
+        modelBadge,
+        `逐帧扫描完成：共采样 ${frames.length} 帧${duration ? `（视频时长 ${duration}）` : ''}`,
+      ].filter(Boolean).join('\n')
+      if (frames.length === 0) return `${header}\n（未采样到有效画面帧）`
+      const lines = frames.map((frame) => {
+        const ts = formatTimestamp(frame.seekedToMs)
+        const parts: string[] = []
+        if (frame.ocrLines !== undefined && frame.ocrLines.length > 0) {
+          parts.push(`字幕/文字: ${frame.ocrLines.join(' / ')}`)
+        }
+        if (frame.caption !== undefined && frame.caption.length > 0) {
+          parts.push(`画面: ${frame.caption}`)
+        }
+        return `[${ts}] ${parts.length > 0 ? parts.join(' | ') : '（该帧未识别出文字或描述）'}`
+      })
+      return `${header}\n${lines.join('\n')}`
     }
     default:
       return `完成：${String(value.action)}`

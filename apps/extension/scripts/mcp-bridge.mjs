@@ -55,9 +55,54 @@ function forwardToExtension(method, params) {
   })
 }
 
-// ── Minimal RFC 6455 server (loopback, one client, text frames) ─────────
+// ── Client-facing transports: MCP Streamable HTTP (POST /mcp) + the WS ──
+// relay to the extension. Streamable HTTP is the current MCP spec transport —
+// any modern client attaches with just a URL, no stdio config.
+const JSON_HEADERS = { 'content-type': 'application/json', 'access-control-allow-origin': '*' }
+
 const wsServer = http.createServer((req, res) => {
-  res.writeHead(404).end('MCP bridge WebSocket endpoint only\n')
+  if (req.method === 'OPTIONS' && req.url === '/mcp') {
+    res.writeHead(204, {
+      'access-control-allow-origin': '*',
+      'access-control-allow-methods': 'POST, DELETE, OPTIONS',
+      'access-control-allow-headers': 'content-type, mcp-session-id',
+    })
+    res.end()
+    return
+  }
+  if (req.method === 'POST' && req.url === '/mcp') {
+    const chunks = []
+    req.on('data', (chunk) => { chunks.push(chunk) })
+    req.on('end', () => {
+      let body
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+      } catch {
+        res.writeHead(400, JSON_HEADERS)
+        res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }))
+        return
+      }
+      const id = typeof body.id === 'number' ? body.id : 1
+      forwardToExtension(String(body.method ?? ''), body.params ?? {}).then(
+        (result) => {
+          res.writeHead(200, JSON_HEADERS)
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, result }))
+        },
+        (err) => {
+          res.writeHead(200, JSON_HEADERS)
+          res.end(JSON.stringify({ jsonrpc: '2.0', id, error: { code: -32603, message: String(err?.message ?? err) } }))
+        },
+      )
+    })
+    return
+  }
+  if (req.url === '/mcp') {
+    // Streamable HTTP: no server→client stream here (spec's 405 for GET).
+    res.writeHead(405, { ...JSON_HEADERS, allow: 'POST, OPTIONS' })
+    res.end(JSON.stringify({ error: 'the MCP endpoint is POST /mcp' }))
+    return
+  }
+  res.writeHead(404).end('MCP bridge endpoints: POST /mcp (Streamable HTTP) or WebSocket upgrade\n')
 })
 wsServer.on('upgrade', (req, socket) => {
   const key = req.headers['sec-websocket-key']

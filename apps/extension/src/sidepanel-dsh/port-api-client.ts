@@ -121,6 +121,11 @@ export class ApiPortTransport {
    */
   onMuxEnvelope: ((envelope: RpcRequest<MuxFrame>) => void) | undefined
 
+  /** Frames validated on the Port-handler tap, keyed by the raw wire object,
+      so the client's mux drain generator reuses the parse instead of
+      repeating it (one validation per live-turn frame, not one per consumer). */
+  readonly muxParseCache = new WeakMap<object, MuxFrame>()
+
   /** @param connectPort - Port factory (the page default binds `chrome.runtime.connect`; tests inject fakes). */
   constructor(connectPort: () => ApiPortLike) {
     this.connectPort = connectPort
@@ -151,6 +156,12 @@ export class ApiPortTransport {
       // wire frame here would crash every mux delivery.
       try {
         const frame = muxFrameSchema.parse(message.frame)
+        // The raw frame also lands in the stream queue and tapStream parses it
+        // again for the drain generator; memoize by identity so live turns pay
+        // one validation per frame, not two.
+        if (typeof message.frame === 'object' && message.frame !== null) {
+          this.muxParseCache.set(message.frame, frame)
+        }
         this.onMuxEnvelope?.({ rpcId: rpcIdOf(mintId()), payload: frame })
       } catch (error) {
         console.error('[dsh-port-api] dropping malformed mux frame:', error)
@@ -512,7 +523,19 @@ export class PortApiClient extends AbstractApiClient {
     signal: AbortSignal,
     onOpen?: () => void,
   ): AsyncIterable<RpcRequest<MuxFrame>> {
-    return this.tapStream(muxFrameSchema, this.transport.stream('mux', payload, signal, onOpen))
+    // The Port handler already validated these frames for the tap; reuse that
+    // parse instead of validating every live-turn frame twice.
+    return this.tapStream(muxFrameSchema, this.transport.stream('mux', payload, signal, onOpen), {
+      preParsed: (raw) => {
+        if (typeof raw !== 'object' || raw === null) return undefined
+        const frame = this.transport.muxParseCache.get(raw)
+        this.transport.muxParseCache.delete(raw)
+        return frame
+      },
+      remember: (raw, frame) => {
+        if (typeof raw === 'object' && raw !== null) this.transport.muxParseCache.set(raw, frame)
+      },
+    })
   }
 
   /**
@@ -541,19 +564,28 @@ export class PortApiClient extends AbstractApiClient {
    * Port frames → contract envelopes (web-api-client parity): parse against
    * the real frame schema (a corrupt frame is dropped loudly, never kills the
    * stream), mint the per-push rpcId, tap the server-request full form, and
-   * yield the narrow `RpcRequest<frame>`.
+   * yield the narrow `RpcRequest<frame>`. The mux caller passes `preParsed`/
+   * `remember` hooks so a frame validated on the Port-handler tap is parsed
+   * once, not once per consumer.
    */
   private async *tapStream<F extends MuxFrame | HostFrame>(
     frameSchema: { parse(value: unknown): F },
     frames: AsyncGenerator,
+    memo?: {
+      preParsed: (raw: unknown) => F | undefined
+      remember: (raw: unknown, frame: F) => void
+    },
   ): AsyncGenerator<RpcRequest<F>> {
     for await (const raw of frames) {
-      let frame: F
-      try {
-        frame = frameSchema.parse(raw)
-      } catch (error) {
-        console.error('[dsh-port-api] dropping malformed stream frame:', error)
-        continue
+      let frame: F | undefined = memo?.preParsed(raw)
+      if (frame === undefined) {
+        try {
+          frame = frameSchema.parse(raw)
+        } catch (error) {
+          console.error('[dsh-port-api] dropping malformed stream frame:', error)
+          continue
+        }
+        memo?.remember(raw, frame)
       }
       const rpcId = rpcIdOf(mintId())
       const full: ServerRequest = { type: 'server-request', rpcId, method: frame.type, payload: frame }

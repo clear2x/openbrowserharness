@@ -63,6 +63,9 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /** One mux control frame read off the tap, control-frame shaped. */
     'mux/control'(frame: SessionControlFrame): void
+    /** One mux `session/event` frame read off the tap, reduced to the fields
+        the transcript consumers need (session identity + event kind). */
+    'mux/session-event'(frame: { sessionId: string; eventType: string }): void
   }
 }
 
@@ -219,20 +222,29 @@ export function apply(ctx: Context): void {
   // of the stream consumers.
   const portClient = new PortApiClient(connectApiPort)
   portClient.onMuxEnvelope = (envelope) => {
-    console.debug('[dsh-mux-tap]', envelope.payload?.type)
     interactionStore.handleMuxEnvelope(envelope)
+    // The transcript surfaces learn about new events through this tap too:
+    // the shell debounces these into one history fetch per burst, replacing
+    // the old fixed 2 s poll (see ConversationView).
+    const frame = envelope.payload as {
+      type?: string
+      sessionId?: unknown
+      seq?: unknown
+      changes?: unknown
+      event?: { type?: unknown }
+    }
+    if (frame?.type === 'session/event' && typeof frame.sessionId !== 'undefined') {
+      ctx.emit('mux/session-event', {
+        sessionId: String(frame.sessionId),
+        eventType: typeof frame.event?.type === 'string' ? frame.event.type : '',
+      })
+    }
     // Control frames feed the session-controller's live stores — projection
     // docks (TodoDock, GoalBar) read the projection arm, whose `changes[]`
     // batch upstream 0.2.2 also models the queue with (the `inbox` key).
     // Handing the wire tags through would fall through `handleControlFrame`
     // into the projection branch, so the arm is normalized to its contract
     // tag first.
-    const frame = envelope.payload as {
-      type?: string
-      sessionId?: unknown
-      seq?: unknown
-      changes?: unknown
-    }
     if (frame?.type === 'session/projection' && typeof frame.sessionId !== 'undefined') {
       // Field types derive from the contract arms — importing them from the
       // engine face (`@deepseek-ai/dsh-session`) would add that module's

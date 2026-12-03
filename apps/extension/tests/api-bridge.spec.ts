@@ -2409,7 +2409,7 @@ describe('chrome-api-bridge skill authoring', () => {
 
 describe('chrome-api-bridge screenshot capability', () => {
   it(
-    'round-trips the opt-in flag with boolean coercion and defaults to off',
+    'round-trips the flag with boolean coercion and defaults to on',
     { timeout: 120_000 },
     async () => {
       installChromeDouble()
@@ -2418,11 +2418,11 @@ describe('chrome-api-bridge screenshot capability', () => {
       const panel = connectSidePanel()
       await panel.expect(message => message.k === 'ready')
 
-      // Default: no stored flag reads as OFF.
+      // Default: no stored flag reads as ON.
       const initial = await panel.rpc('capability.screenshot.get', {})
       expect(initial.ok).toBe(true)
       if (!initial.ok) throw new Error('unreachable')
-      expect((initial.value as { enabled: boolean }).enabled).toBe(false)
+      expect((initial.value as { enabled: boolean }).enabled).toBe(true)
 
       // Non-true values coerce to false (the wire only honours literal true).
       await panel.rpc('capability.screenshot.set', { enabled: 'yes' })

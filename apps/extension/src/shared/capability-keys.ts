@@ -90,7 +90,7 @@ export const TOOL_GROUPS_CAPABILITY_KEY = 'dsh-capability-tool-groups'
 
 /** Per-key defaults: the value a missing flag reads as. */
 export const CAPABILITY_FALLBACKS: Readonly<Record<string, boolean>> = {
-  [SCREENSHOT_CAPABILITY_KEY]: false,
+  [SCREENSHOT_CAPABILITY_KEY]: true,
   [CURSOR_CAPABILITY_KEY]: true,
   [SITE_KNOWLEDGE_CAPABILITY_KEY]: true,
   [PRIVACY_MASK_CAPABILITY_KEY]: true,

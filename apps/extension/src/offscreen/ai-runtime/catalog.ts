@@ -15,7 +15,7 @@ import { AiLocalError } from './types.ts'
 export const MAX_MODEL_BYTES = 1024 * 1024 * 1024
 
 /** One catalog entry's inference task family. */
-export type AiLocalTask = 'embedding' | 'ocr' | 'caption' | 'asr'
+export type AiLocalTask = 'embedding' | 'ocr' | 'caption' | 'asr' | 'decision' | 'chat'
 
 /** One declared on-device model. */
 export interface AiLocalModelSpec {
@@ -82,6 +82,33 @@ export const AI_LOCAL_CATALOG: readonly AiLocalModelSpec[] = [
     task: 'asr',
     purposeZh: '无字幕视频的本地语音转写（更高质量的中文档）',
     declaredBytes: 280 * 1024 * 1024,
+    minDevice: 'any',
+    planned: true,
+  },
+  {
+    id: 'decision-laya-mm',
+    label: 'Laya 决策 (mmBERT)',
+    task: 'decision',
+    purposeZh: '页面哨兵本地初筛与元素精排（是/否判断、多选一、自带升级/拒答动作，毫秒级）',
+    declaredBytes: 681_058_307,
+    minDevice: 'any',
+    planned: false,
+  },
+  {
+    id: 'chat-qwen3-06b',
+    label: 'Qwen3-0.6B 生成',
+    task: 'chat',
+    purposeZh: '本地生成式小模型（游戏 Agent 自主决策、复杂状态推理；需真 GPU）',
+    declaredBytes: 581_000_000,
+    minDevice: 'webgpu',
+    planned: false,
+  },
+  {
+    id: 'decision-startlux-08b',
+    label: 'StartLux 决策 0.8B',
+    task: 'decision',
+    purposeZh: '中文决策模型 Instant 档（权重已开源；浏览器运行需 ONNX q4 转换，敬请期待）',
+    declaredBytes: 520_000_000,
     minDevice: 'any',
     planned: true,
   },

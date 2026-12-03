@@ -230,7 +230,7 @@ export async function runSenseNowAction(
   host: ZoomHost | undefined,
   exec: VideoIndexCallContext,
 ): Promise<SenseNowToolValue> {
-  const capability = await isCapabilityEnabled(SCREENSHOT_CAPABILITY_KEY, false)
+  const capability = await isCapabilityEnabled(SCREENSHOT_CAPABILITY_KEY, true)
   if (!capability) {
     return { ok: false, action: args.action, error: '网页截图能力未启用：请在侧栏「用户插件」面板中勾选「网页截图」' }
   }

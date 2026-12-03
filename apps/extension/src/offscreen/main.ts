@@ -98,6 +98,9 @@ import * as chromeAiLocalAssist from './chrome-ai-local-assist.ts'
 import * as chromePageFindTool from './chrome-page-find-tool.ts'
 import * as chromePageBatchTool from './chrome-page-batch-tool.ts'
 import * as chromeSenseNowTool from './chrome-sense-now-tool.ts'
+import * as chromeSentinelTool from './chrome-sentinel-tool.ts'
+import * as chromeSentinelHost from './chrome-sentinel-host.ts'
+import * as chromeGameTool from './chrome-game-tool.ts'
 import * as SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as toolSkill from '@deepseek-ai/dsh-tool-skill'
 import SessionTitle from '@deepseek-ai/dsh-session-title'
@@ -228,6 +231,9 @@ const MODULES: Readonly<Record<string, object>> = {
   'chrome-page-find-tool': chromePageFindTool,
   'chrome-page-batch-tool': chromePageBatchTool,
   'chrome-sense-now-tool': chromeSenseNowTool,
+  'chrome-sentinel-tool': chromeSentinelTool,
+  'chrome-sentinel-host': chromeSentinelHost,
+  'chrome-game-tool': chromeGameTool,
   'chrome-attachment-store': chromeAttachmentStore,
   '@deepseek-ai/dsh-skill': SkillRegistry,
   '@deepseek-ai/dsh-tool-skill': toolSkill,
@@ -412,7 +418,9 @@ function compositionRows(model: string, provider: string, ptcMode: boolean, defa
     // subprocess seam). Mounts after the read/write/edit tools it complements.
     { name: 'chrome-fs-search' },
 
-    { name: '@deepseek-ai/dsh-spill-policy', config: { maxInlineBytes: 50000 } },
+    // 结果内联上限：约 50 KB（≈12.5k tokens，1 token≈4 字节）。超大结果转存
+    // 附件并附截断提示——schema 键是 maxInlineTokens，传错键会静默禁用截断。
+    { name: '@deepseek-ai/dsh-spill-policy', config: { maxInlineTokens: 12500 } },
     // The base yml's `working-directory` row: Session directories fold through
     // the projection registry, and tool-fs / subagent both inject the service —
     // without this row both fibers stay PENDING. 0.2.2 made `defaultDirectory`
@@ -515,6 +523,16 @@ function compositionRows(model: string, provider: string, ptcMode: boolean, defa
     // 轮次+agent 连续调用）。captureVisibleTab 走 SW 的 dsh-sense 通道，
     // 「网页截图」能力闸同一把；附件/路由门禁与 zoom 共用 image-evidence。
     { name: 'chrome-sense-now-tool' },
+    // ── 哨兵（sentinel_check + 定时 watch-sentinel 引擎）：模型可单次前台
+    // 检查页面异动（本地 Laya 判定）；chrome-sentinel-host 监听 SW 一分钟
+    // tick 的转发，按各目标 interval 节拍跑 watch-sentinel 引擎（hash 硬
+    // 过滤 → 本地判定 → 冷却 → 升级投递目标会话）。
+    { name: 'chrome-sentinel-tool' },
+    { name: 'chrome-sentinel-host' },
+    // ── 游戏 Agent（game_play）：有界感知→决策→执行循环。引擎按设备档位
+    // 自适应（真 GPU 用 Qwen3-0.6B 生成，其余用 Laya choice），低置信或
+    // 模型未安装时如实回报下载建议并把状态交回主模型。
+    { name: 'chrome-game-tool' },
     { name: 'ui-bridge' },
     // The ApiProxy service surface for the real dsh Web UI in the SidePanel
     // (named Port `dsh-api`): rpc round-trips, mux/host event streams, and

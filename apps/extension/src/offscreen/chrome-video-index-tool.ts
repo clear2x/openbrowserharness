@@ -31,7 +31,7 @@ import { VideoIndexStore } from './video-index/store.ts'
 import { VideoIndexError } from './video-index/types.ts'
 import type { AsrTranscriptOutcome } from './video-index/types.ts'
 import type { VideoIndexDeps } from './video-index/engine.ts'
-import type { VideoIndexToolValue, ZoomHost, ZoomOutcome } from './video-index/types.ts'
+import type { LocalModelInvocation, ScannedVideoFrame, VideoIndexToolValue, ZoomHost, ZoomOutcome } from './video-index/types.ts'
 
 /** Deployment-varying budget of the local transcription lane; every field has a documented default. */
 export interface Config {
@@ -70,13 +70,17 @@ const TOOL_TIMEOUT_MS = 480_000
 
 /** The model-facing argument record for one tool call. */
 export interface VideoIndexActionArgs {
-  action: 'index' | 'query' | 'status' | 'list' | 'remove' | 'zoom'
+  action: 'index' | 'query' | 'status' | 'list' | 'remove' | 'zoom' | 'scan'
   url?: string
   page?: number
   videoKey?: string
   question?: string
   mode?: string
   timestampMs?: number
+  intervalSec?: number
+  maxFrames?: number
+  startSec?: number
+  endSec?: number
 }
 
 /** One-shot zoom counter for attachment display names. */
@@ -88,36 +92,40 @@ let zoomSeq = 0
  * or a crashed inference degrades to no lines — the frame itself is still
  * committed, so the zoom path never fails because OCR did.
  * @param frame - the captured PNG frame.
- * @returns the recognized lines, empty when OCR is unavailable or found nothing.
+ * @returns the recognized lines and invocation record when OCR actually ran.
  */
 async function readFrameSubtitles(
   frame: { data: Uint8Array; width: number; height: number },
   recorder: VideoIndexDeps['usageRecorder'] | undefined,
-): Promise<string[]> {
+): Promise<{ lines: string[]; invocation?: LocalModelInvocation }> {
   const startedAt = Date.now()
   try {
-    if (!(await modelInstalled(OCR_PPOCR_MOBILE_SPEC, opfsModelStore()))) return []
+    if (!(await modelInstalled(OCR_PPOCR_MOBILE_SPEC, opfsModelStore()))) return { lines: [] }
     const bitmap = await createImageBitmap(new Blob([new Uint8Array(frame.data)], { type: 'image/png' }))
     try {
       const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
       const context = canvas.getContext('2d')
-      if (context === null) return []
+      if (context === null) return { lines: [] }
       context.drawImage(bitmap, 0, 0)
       const imageData = context.getImageData(0, 0, bitmap.width, bitmap.height)
       const outcome = await ocrInWorker(imageData.data, bitmap.width, bitmap.height) as { lines?: string[] }
       const lines = outcome.lines ?? []
+      const durationMs = Date.now() - startedAt
       await recorder?.({
         capability: 'ocr',
         model: 'PP-OCRv4-mobile',
-        durationMs: Date.now() - startedAt,
+        durationMs,
         detail: (lines.join(' ') || '(未识别出文本)').slice(0, 80),
       })
-      return lines
+      return {
+        lines,
+        invocation: { capability: 'ocr', model: 'PP-OCRv4-mobile', durationMs },
+      }
     } finally {
       bitmap.close()
     }
   } catch {
-    return []
+    return { lines: [] }
   }
 }
 
@@ -131,11 +139,11 @@ async function readFrameCaption(
   frame: { data: Uint8Array; width: number; height: number },
   tier: (() => Promise<'real' | 'software' | 'unavailable'>) | undefined,
   recorder: VideoIndexDeps['usageRecorder'] | undefined,
-): Promise<string | undefined> {
+): Promise<{ caption?: string; invocation?: LocalModelInvocation }> {
   const startedAt = Date.now()
   try {
-    if (tier === undefined) return undefined
-    if (!captionCapable(await tier())) return undefined
+    if (tier === undefined) return {}
+    if (!captionCapable(await tier())) return {}
     // The frame rides a data URL — ImageBitmap cannot cross the worker
     // boundary with the request envelope's other fields intact.
     const blob = new Blob([new Uint8Array(frame.data)], { type: 'image/png' })
@@ -151,16 +159,21 @@ async function readFrameCaption(
     const outcome = await captionInWorker(dataUrl) as { caption?: string }
     const caption = outcome.caption
     if (caption !== undefined) {
+      const durationMs = Date.now() - startedAt
       await recorder?.({
         capability: 'caption',
         model: 'SmolVLM2-256M',
-        durationMs: Date.now() - startedAt,
+        durationMs,
         detail: caption.slice(0, 80),
       })
+      return {
+        caption,
+        invocation: { capability: 'caption', model: 'SmolVLM2-256M', durationMs },
+      }
     }
-    return caption
+    return {}
   } catch {
-    return undefined
+    return {}
   }
 }
 
@@ -203,16 +216,20 @@ async function commitZoomFrame(
   // fails the zoom (OCR degrades to [], caption degrades to undefined).
   // Caption additionally gates on the installed row — an uninstalled model
   // must NEVER trigger its download inside a zoom call.
-  const ocrLines = await readFrameSubtitles(outcome.frame, deps.usageRecorder)
+  const ocrResult = await readFrameSubtitles(outcome.frame, deps.usageRecorder)
   const captionInstalled = deps.captionReady === undefined || await deps.captionReady()
-  const caption = captionInstalled
+  const captionResult = captionInstalled
     ? await readFrameCaption(outcome.frame, deps.captionTier, deps.usageRecorder)
-    : undefined
+    : {}
+  const localModels: LocalModelInvocation[] = []
+  if (ocrResult.invocation !== undefined) localModels.push(ocrResult.invocation)
+  if (captionResult.invocation !== undefined) localModels.push(captionResult.invocation)
   const enriched: VideoIndexToolValue = {
     ...base,
     image,
-    ...(ocrLines.length > 0 ? { ocrLines } : {}),
-    ...(caption === undefined || caption.length === 0 ? {} : { caption }),
+    ...(ocrResult.lines.length > 0 ? { ocrLines: ocrResult.lines } : {}),
+    ...(captionResult.caption === undefined || captionResult.caption.length === 0 ? {} : { caption: captionResult.caption }),
+    ...(localModels.length > 0 ? { localModels } : {}),
   }
   // Evidence-index persistence is best-effort and needs an index to file the
   // frame under: a zoom by video page URL has none, and its frame is already
@@ -233,6 +250,124 @@ async function commitZoomFrame(
   } catch (err: unknown) {
     void err
     return enriched
+  }
+}
+
+/**
+ * Sample frames across a Bilibili video at fixed intervals and run local
+ * on-device models (PP-OCRv4-mobile and optionally SmolVLM2-256M) on every
+ * frame. Fails loud when no local reading model is installed so video reading
+ * never silently degrades to skipping video content.
+ */
+async function runVideoScan(
+  args: VideoIndexActionArgs,
+  engine: ReturnType<typeof createVideoIndexEngine>,
+  deps: VideoIndexDeps,
+  signal: AbortSignal | undefined,
+): Promise<VideoIndexToolValue> {
+  const ocrInstalled = await modelInstalled(OCR_PPOCR_MOBILE_SPEC, opfsModelStore()).catch(() => false)
+  const captionInstalled = deps.captionReady !== undefined && await deps.captionReady().catch(() => false)
+  const captionReady = captionInstalled && deps.captionTier !== undefined && captionCapable(await deps.captionTier().catch(() => 'unavailable' as const))
+  if (!ocrInstalled && !captionReady) {
+    return {
+      ok: false,
+      action: 'scan',
+      error: '逐帧阅读视频需要本地 AI 模型：请先在侧栏「服务 → 本地 AI」安装 PP-OCRv4-mobile（或 SmolVLM2-256M）后再重试。',
+    }
+  }
+  const intervalSec = Math.max(5, Math.min(120, Math.floor(args.intervalSec ?? 15)))
+  const maxFrames = Math.max(1, Math.min(60, Math.floor(args.maxFrames ?? 24)))
+  const startMs = Math.max(0, Math.floor((args.startSec ?? 0) * 1000))
+  const endMsLimit = args.endSec === undefined ? undefined : Math.max(startMs, Math.floor(args.endSec * 1000))
+  const videoKey = args.videoKey ?? ''
+
+  const first = await engine.zoom({
+    videoKey,
+    ...(args.url === undefined ? {} : { url: args.url }),
+    timestampMs: startMs,
+  }, signal)
+  if (!first.ok || first.frame === undefined) {
+    return { ok: false, action: 'scan', error: first.error ?? '视频首帧截取失败' }
+  }
+
+  let durationMs = first.durationMs
+  if (durationMs === undefined && deps.zoom !== undefined) {
+    try {
+      const tabs = await deps.zoom.tabs()
+      const videoTab = tabs.find(t => t.url.includes('bilibili.com/video/'))
+      if (videoTab !== undefined) {
+        const raw = await deps.zoom.evaluate(videoTab.tabId, 'String(Math.round((document.querySelector("video")?.duration || 0) * 1000))')
+        const parsed = Number.parseInt(raw, 10)
+        if (Number.isFinite(parsed) && parsed > 0) durationMs = parsed
+      }
+    } catch {
+      // Duration probe is best-effort; fallback below still scans frames.
+    }
+  }
+
+  const defaultEndMs = startMs + intervalSec * 1000 * (maxFrames - 1)
+  const effectiveEndMs = endMsLimit ?? (durationMs !== undefined && durationMs > startMs ? durationMs : defaultEndMs)
+  const stepMs = Math.max(intervalSec * 1000, Math.ceil((effectiveEndMs - startMs) / Math.max(1, maxFrames - 1)))
+  const timestamps: number[] = [startMs]
+  for (let ts = startMs + stepMs; ts <= effectiveEndMs && timestamps.length < maxFrames; ts += stepMs) {
+    timestamps.push(ts)
+  }
+
+  const frames: ScannedVideoFrame[] = []
+  let ocrTotalMs = 0
+  let ocrRuns = 0
+  let captionTotalMs = 0
+  let captionRuns = 0
+
+  const processFrame = async (requestedMs: number, frame: NonNullable<ZoomOutcome['frame']>): Promise<void> => {
+    const ocrResult = ocrInstalled ? await readFrameSubtitles(frame, deps.usageRecorder) : { lines: [] }
+    if (ocrResult.invocation !== undefined) {
+      ocrTotalMs += ocrResult.invocation.durationMs
+      ocrRuns += 1
+    }
+    const captionResult = captionReady ? await readFrameCaption(frame, deps.captionTier, deps.usageRecorder) : {}
+    if (captionResult.invocation !== undefined) {
+      captionTotalMs += captionResult.invocation.durationMs
+      captionRuns += 1
+    }
+    frames.push({
+      timestampMs: requestedMs,
+      seekedToMs: frame.seekedToMs,
+      ...(ocrResult.lines.length > 0 ? { ocrLines: ocrResult.lines } : {}),
+      ...(captionResult.caption !== undefined && captionResult.caption.length > 0 ? { caption: captionResult.caption } : {}),
+    })
+  }
+
+  await processFrame(startMs, first.frame)
+  for (let i = 1; i < timestamps.length; i += 1) {
+    if (signal?.aborted) break
+    const ts = timestamps.at(i)
+    if (ts === undefined) break
+    const next = await engine.zoom({
+      videoKey,
+      ...(args.url === undefined ? {} : { url: args.url }),
+      timestampMs: ts,
+    }, signal)
+    if (!next.ok || next.frame === undefined) continue
+    await processFrame(ts, next.frame)
+  }
+
+  const localModels: LocalModelInvocation[] = []
+  if (ocrRuns > 0) {
+    localModels.push({ capability: 'ocr', model: 'PP-OCRv4-mobile', durationMs: ocrTotalMs, detail: `${ocrRuns} 帧` })
+  }
+  if (captionRuns > 0) {
+    localModels.push({ capability: 'caption', model: 'SmolVLM2-256M', durationMs: captionTotalMs, detail: `${captionRuns} 帧` })
+  }
+
+  return {
+    ok: true,
+    action: 'scan',
+    ...(first.videoKey === undefined ? {} : { videoKey: first.videoKey }),
+    ...(durationMs === undefined ? {} : { durationMs }),
+    frameCount: frames.length,
+    frames,
+    localModels,
   }
 }
 
@@ -289,6 +424,9 @@ export async function runVideoIndexAction(
       const outcome = await engine.zoom(request, signal)
       return await commitZoomFrame(outcome, deps, deps.zoomHost, exec)
     }
+    if (action === 'scan') {
+      return await runVideoScan(args, engine, deps, signal)
+    }
     const unknown: never = action
     return { ok: false, action: unknown, error: '未知动作' }
   } catch (err: unknown) {
@@ -325,6 +463,34 @@ const OUTPUT_SCHEMA = {
     frameId: { type: 'string' },
     timestampMs: { type: 'integer' },
     seekedToMs: { type: 'integer' },
+    ocrLines: { type: 'array', items: { type: 'string' } },
+    caption: { type: 'string' },
+    localModels: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          capability: { type: 'string', enum: ['ocr', 'caption', 'asr'], required: true },
+          model: { type: 'string', required: true },
+          durationMs: { type: 'integer', required: true },
+          detail: { type: 'string' },
+        },
+      },
+    },
+    frames: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          timestampMs: { type: 'integer', required: true },
+          seekedToMs: { type: 'integer', required: true },
+          ocrLines: { type: 'array', items: { type: 'string' } },
+          caption: { type: 'string' },
+        },
+      },
+    },
     image: {
       type: 'object',
       additionalProperties: false,
@@ -391,20 +557,24 @@ export function registerVideoIndexTool(tools: { register(tool: unknown): void },
   if (host !== undefined) deps.zoomHost = host
   tools.register(defineTool({
     name: 'video_index',
-    description: 'B 站视频的画面证据与索引问答。zoom 动作直接传视频页 URL 和时间点（timestampMs），打开视频页、把真实播放器定位到该时刻并截取画面帧返回（帧里的烧录字幕会被本地 OCR 读出）——不请求 B 站接口，默认可用（需网页截图能力开启且模型支持图片输入）。index 动作要直接请求 B 站接口拉取字幕建全片索引（无字幕时转而下载音频做本地转写），这会触发风控、有封号风险，默认被禁止：只有用户明确要求并已在内置能力里开启「直接请求站点接口」时才用；开启后先用 index 建索引，再用 query 按问题检索带 [mm:ss–mm:ss] 时间戳与 EVID 编号的台词证据。索引存于扩展 OPFS；列表动作查看，删除动作只删索引不删原视频。',
+    description: 'B 站视频的逐帧阅读、画面证据与索引问答。scan 动作直接传视频页 URL，按时间步长自动定位播放器并逐帧调用本地模型（PP-OCRv4-mobile / SmolVLM2-256M）读取全片字幕、板书与画面内容，不请求 B 站接口且不要求主模型支持图片输入，并在轨迹中显式汇报所调用的本地模型。zoom 动作按单个时间点（timestampMs）截取画面帧返回并附带本地 OCR/画面描述。index 动作要直接请求 B 站接口拉取字幕建全片索引（默认禁止）。',
     parameters: {
       action: {
         type: 'string',
-        enum: ['index', 'query', 'status', 'list', 'remove', 'zoom'],
+        enum: ['scan', 'zoom', 'index', 'query', 'status', 'list', 'remove'],
         required: true,
-        description: 'zoom=按时间点截取画面帧（传 url 或 videoKey）；query=按问题检索证据；index=建索引（直接请求 B 站接口，默认禁止）；status=单个索引状态；list=列出全部索引；remove=删除索引',
+        description: 'scan=按时间步长逐帧调用本地模型阅读全片（传 url）；zoom=按单时间点截取画面帧（传 url 或 videoKey）；query=按问题检索证据；index=建索引（直接请求 B 站接口，默认禁止）；status=单个索引状态；list=列出全部索引；remove=删除索引',
       },
-      url: { type: 'string', description: 'B 站视频页 URL（https://www.bilibili.com/video/BV…，可带 ?p=N）或 BV 号；index 时必填；zoom 时可代替 videoKey 直接传（不需要索引）' },
+      url: { type: 'string', description: 'B 站视频页 URL（https://www.bilibili.com/video/BV…，可带 ?p=N）或 BV 号；scan/index 时必填；zoom 时可代替 videoKey 直接传' },
       page: { type: 'integer', description: '分P 页码（默认 1）' },
-      videoKey: { type: 'string', description: '索引键（index 的返回值给出）；query/status/remove 时必填；zoom 时可改传 url' },
+      videoKey: { type: 'string', description: '索引键（index 的返回值给出）；query/status/remove 时必填；zoom/scan 时可改传 url' },
       question: { type: 'string', description: '问题；提问动作必填' },
       mode: { type: 'string', enum: ['auto', 'text', 'time', 'overview', 'visual'], description: '查询模式，默认 auto（自动路由）' },
       timestampMs: { type: 'integer', description: 'zoom 的画面时间点（毫秒，60000 = 第 1 分钟）；zoom 时必填' },
+      intervalSec: { type: 'integer', description: 'scan 的采样步长（秒，默认 15，范围 5–120）' },
+      maxFrames: { type: 'integer', description: 'scan 的最大采样帧数（默认 24，范围 1–60）' },
+      startSec: { type: 'integer', description: 'scan 的起始时间（秒，默认 0）' },
+      endSec: { type: 'integer', description: 'scan 的结束时间（秒，默认视频结尾）' },
     },
     timeoutMs: TOOL_TIMEOUT_MS,
     isConcurrencySafe: () => false,
@@ -415,7 +585,16 @@ export function registerVideoIndexTool(tools: { register(tool: unknown): void },
     async execute(args, exec) {
       return runVideoIndexAction(args, deps, exec)
     },
-    presentCall: () => ({ card: 'generic', title: '视频索引', kind: 'other' }),
+    presentCall: (args) => {
+      const a = args as VideoIndexActionArgs
+      if (a.action === 'scan') {
+        return { card: 'generic', title: '逐帧阅读视频（本地模型）', kind: 'other' }
+      }
+      if (a.action === 'zoom') {
+        return { card: 'generic', title: '视频截帧（本地模型）', kind: 'other' }
+      }
+      return { card: 'generic', title: '视频索引', kind: 'other' }
+    },
   }))
 }
 

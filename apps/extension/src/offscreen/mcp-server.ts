@@ -87,6 +87,20 @@ const MCP_TOOLS: ReadonlyArray<{
       },
     },
   },
+  {
+    name: 'market_list',
+    description: '列出插件/Agent 市场目录（GitHub 仓库 marketplace/ 源）：条目、版本、已装版本、更新与兼容标记。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'market_install',
+    description: '安装/更新一个市场条目（plugin 写入用户插件名册；preset 写入 Agent 预设名册；download 条目只登记）。',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      properties: { id: { type: 'string', description: '市场条目 id（market_list 的 id）' } },
+    },
+  },
 ]
 
 /** Map a curated tool call to (method, payload) on the dsh-api surface. */
@@ -114,6 +128,10 @@ function toolToRpc(name: string, args: Record<string, unknown>): { method: strin
       }
     case 'session_interrupt':
       return { method: 'session.interrupt', payload: { sessionId: args.sessionId } }
+    case 'market_list':
+      return { method: 'market.list', payload: {} }
+    case 'market_install':
+      return { method: 'market.install', payload: { id: typeof args.id === 'string' ? args.id : '' } }
     default:
       return undefined
   }
@@ -167,6 +185,20 @@ export function handleMcpRequest(
   call: (m: string, p: Record<string, unknown>) => Promise<{ ok: boolean; value?: unknown; error?: { message?: string } }>,
 ): Promise<{ result?: unknown; error?: { code: number; message: string } }> {
   if (method === 'ping') return Promise.resolve({ result: {} })
+  if (method === 'initialize') {
+    // MCP Streamable HTTP 握手（新规范）：声明协议版本与工具能力。
+    return Promise.resolve({
+      result: {
+        protocolVersion: typeof params.protocolVersion === 'string' ? params.protocolVersion : '2025-06-18',
+        capabilities: { tools: {} },
+        serverInfo: { name: 'openbrowserharness', title: 'OpenBrowserHarness', version: '1.0.0' },
+      },
+    })
+  }
+  if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+    // 通知无应答：MCP 规范的 202 语义由传输层表达（这里是空结果）。
+    return Promise.resolve({ result: {} })
+  }
   if (method === 'tools/list') {
     return Promise.resolve({ result: { tools: MCP_TOOLS.map(tool => ({ ...tool })) } })
   }

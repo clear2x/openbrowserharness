@@ -51,6 +51,29 @@ interface RunConfig {
   mode?: string
 }
 
+/** One sentinel target as the roster returns it (the wire view). */
+interface SentinelTargetView {
+  id: string
+  name?: string
+  url: string
+  question: string
+  intervalMin: number
+  sessionId: string
+  enabled: boolean
+  mode?: 'text' | 'visual'
+}
+
+/** One sentinel check-history row (the wire view). */
+interface SentinelHistoryView {
+  targetId: string
+  targetName: string
+  status: string
+  detail: string
+  answerProb?: number
+  escalateProb?: number
+  at: number
+}
+
 /** Drop the named run-config keys (the exactOptionalPropertyTypes-safe clear). */
 function clearRunKeys(run: RunConfig, keys: Array<keyof RunConfig>): RunConfig {
   const blocked = new Set(keys)
@@ -212,11 +235,20 @@ function planTiming(plan: PlanDraft): { timing?: Record<string, unknown>; error?
  */
 export function AutomationPanel({ onClose, sessionId, ensureSession }: AutomationPanelProps): JSX.Element {
   const t = useShellT()
-  const [tab, setTab] = useState<'setup' | 'history'>('setup')
+  const [tab, setTab] = useState<'setup' | 'history' | 'sentinel'>('setup')
   const [entries, setEntries] = useState<ScheduleEntry[] | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const mounted = useRef(true)
+
+  // 哨兵 tab：目标名册 + 检查历史 + 新增表单。
+  const [sentinel, setSentinel] = useState<{ targets: SentinelTargetView[]; history: SentinelHistoryView[] } | null>(null)
+  const [sentinelName, setSentinelName] = useState('')
+  const [sentinelUrl, setSentinelUrl] = useState('')
+  const [sentinelQuestion, setSentinelQuestion] = useState('')
+  const [sentinelInterval, setSentinelInterval] = useState('5')
+  const [sentinelVisual, setSentinelVisual] = useState(false)
+  const [sentinelBusy, setSentinelBusy] = useState(false)
 
   // Create-form state.
   const [title, setTitle] = useState(() => shellT()('automation.form.untitled'))
@@ -285,6 +317,114 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
       setError(outcome.error?.message ?? shellT()('automation.error.readFailed'))
     }
   }, [])
+
+  /** Read the sentinel roster + history (the sentinel tab's loader). */
+  const refreshSentinel = useCallback(async (): Promise<void> => {
+    const outcome = await rpc('sentinel.list', {}, 15_000)
+    if (!mounted.current) return
+    if (outcome.ok) {
+      const value = outcome.value as { targets?: SentinelTargetView[]; history?: SentinelHistoryView[] }
+      setSentinel({
+        targets: Array.isArray(value.targets) ? value.targets : [],
+        history: Array.isArray(value.history) ? value.history : [],
+      })
+    } else {
+      setError(outcome.error?.message ?? shellT()('automation.error.readFailed'))
+    }
+  }, [])
+
+  useEffect(() => {
+    if (tab === 'sentinel') void refreshSentinel()
+  }, [tab, refreshSentinel])
+
+  /** Save one target (the form's 新增). Resolves the fresh-session sentinel
+      to a minted session, then writes via sentinel.save and refreshes. */
+  const saveSentinel = useCallback(async (): Promise<void> => {
+    if (sentinelUrl.trim() === '' || sentinelQuestion.trim() === '') return
+    setSentinelBusy(true)
+    try {
+      const targetSession = await ensureSession()
+      const outcome = await rpc('sentinel.save', {
+        target: {
+          ...(sentinelName.trim() === '' ? {} : { name: sentinelName.trim() }),
+          url: sentinelUrl.trim(),
+          question: sentinelQuestion.trim(),
+          intervalMin: Math.max(1, Math.floor(Number(sentinelInterval) || 5)),
+          sessionId: targetSession,
+          enabled: true,
+          ...(sentinelVisual ? { mode: 'visual' as const } : {}),
+        },
+      }, 30_000)
+      if (!mounted.current) return
+      if (outcome.ok) {
+        setSentinelUrl('')
+        setSentinelQuestion('')
+        setSentinelName('')
+        setSentinelInterval('5')
+        setSentinelVisual(false)
+        await refreshSentinel()
+      } else {
+        setError(outcome.error?.message ?? shellT()('automation.sentinel.saveFailed'))
+      }
+    } finally {
+      if (mounted.current) setSentinelBusy(false)
+    }
+  }, [sentinelName, sentinelUrl, sentinelQuestion, sentinelInterval, sentinelVisual, ensureSession, refreshSentinel])
+
+  /** Export the fine-tune samples as a JSONL download. */
+  const exportSentinelTraining = useCallback(async (): Promise<void> => {
+    setSentinelBusy(true)
+    try {
+      const outcome = await rpc('sentinel.exportTraining', {}, 60_000)
+      if (!mounted.current) return
+      if (!outcome.ok) {
+        setError(outcome.error?.message ?? shellT()('automation.sentinel.exportFailed'))
+        return
+      }
+      const jsonl = (outcome.value as { jsonl?: string }).jsonl ?? ''
+      const blob = new Blob([jsonl], { type: 'application/x-ndjson' })
+      const url = URL.createObjectURL(blob)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `sentinel-training-${String(Date.now())}.jsonl`
+      anchor.click()
+      URL.revokeObjectURL(url)
+    } finally {
+      if (mounted.current) setSentinelBusy(false)
+    }
+  }, [])
+  /** Toggle one target's enabled flag. */
+  const toggleSentinel = useCallback(async (target: SentinelTargetView): Promise<void> => {
+    setSentinelBusy(true)
+    try {
+      await rpc('sentinel.save', { target: { ...target, enabled: !target.enabled } }, 30_000)
+      if (mounted.current) await refreshSentinel()
+    } finally {
+      if (mounted.current) setSentinelBusy(false)
+    }
+  }, [refreshSentinel])
+
+  /** Remove one target. */
+  const removeSentinel = useCallback(async (id: string): Promise<void> => {
+    setSentinelBusy(true)
+    try {
+      await rpc('sentinel.remove', { id }, 30_000)
+      if (mounted.current) await refreshSentinel()
+    } finally {
+      if (mounted.current) setSentinelBusy(false)
+    }
+  }, [refreshSentinel])
+
+  /** Run every due target once, in the foreground. */
+  const runSentinelsNow = useCallback(async (): Promise<void> => {
+    setSentinelBusy(true)
+    try {
+      await rpc('sentinel.run', {}, 120_000)
+      if (mounted.current) await refreshSentinel()
+    } finally {
+      if (mounted.current) setSentinelBusy(false)
+    }
+  }, [refreshSentinel])
 
   useEffect(() => {
     void refresh()
@@ -441,6 +581,13 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
                 className={`dshx-auto-tab${tab === 'history' ? ' is-active' : ''}`}
                 onClick={() => { setTab('history') }}
               >{t('automation.tab.history')}</button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'sentinel'}
+                className={`dshx-auto-tab${tab === 'sentinel' ? ' is-active' : ''}`}
+                onClick={() => { setTab('sentinel') }}
+              >{t('automation.tab.sentinel')}</button>
             </div>
             <Button size="sm" disabled={busy || tab !== 'setup'} onClick={() => { void createTask() }}>
               {t('automation.create')}
@@ -703,6 +850,115 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
                         ))}
                       </div>
                     )
+                )}
+            </div>
+          )}
+
+          {tab === 'sentinel' && (
+            <div className="dshx-auto-sentinel">
+              <div className="dshx-auto-planzone">{t('automation.sentinel.intro')}</div>
+              <div className="dshx-auto-form">
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.name')}</span>
+                  <input
+                    className="dshx-auto-input"
+                    value={sentinelName}
+                    placeholder={t('automation.sentinel.namePlaceholder')}
+                    onChange={(event) => { setSentinelName(event.target.value) }}
+                  />
+                </label>
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.url')}</span>
+                  <input
+                    className="dshx-auto-input"
+                    value={sentinelUrl}
+                    placeholder={t('automation.sentinel.urlPlaceholder')}
+                    onChange={(event) => { setSentinelUrl(event.target.value) }}
+                  />
+                </label>
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.question')}</span>
+                  <textarea
+                    className="dshx-auto-input"
+                    rows={2}
+                    value={sentinelQuestion}
+                    placeholder={t('automation.sentinel.questionPlaceholder')}
+                    onChange={(event) => { setSentinelQuestion(event.target.value) }}
+                  />
+                </label>
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.interval')}</span>
+                  <input
+                    className="dshx-auto-input"
+                    type="number"
+                    min={1}
+                    value={sentinelInterval}
+                    onChange={(event) => { setSentinelInterval(event.target.value) }}
+                  />
+                </label>
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.visual')}</span>
+                  <Switch checked={sentinelVisual} disabled={sentinelBusy} onCheckedChange={(next) => { setSentinelVisual(next) }} />
+                </label>
+                <div className="dshx-auto-planzone">{t('automation.sentinel.visualNote')}</div>
+                <div className="dshx-auto-planzone">{t('automation.sentinel.targetNote')}</div>
+              </div>
+              <div className="dshx-sched-rowops">
+                <Button size="sm" disabled={sentinelBusy || sentinelUrl.trim() === '' || sentinelQuestion.trim() === ''} onClick={() => { void saveSentinel() }}>
+                  {t('automation.sentinel.add')}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={sentinelBusy} onClick={() => { void runSentinelsNow() }}>
+                  {t('automation.sentinel.runNow')}
+                </Button>
+                <Button size="sm" variant="ghost" disabled={sentinelBusy} onClick={() => { void exportSentinelTraining() }}>
+                  {t('automation.sentinel.exportTraining')}
+                </Button>
+              </div>
+              {sentinel === null
+                ? <div className="dshx-sched-empty">{t('automation.reading')}</div>
+                : (
+                  <>
+                    <div className="dshx-raillabel">{t('automation.sentinel.targetsTitle')}</div>
+                    {sentinel.targets.length === 0
+                      ? <div className="dshx-sched-empty">{t('automation.sentinel.emptyTargets')}</div>
+                      : (
+                        <div className="dshx-sched-rows">
+                          {sentinel.targets.map(target => (
+                            <div className="dshx-sched-row" key={target.id}>
+                              <div className="dshx-sched-rowmain">
+                                <span className="dshx-sched-name" title={target.url}>{target.name ?? target.url}</span>
+                                <Badge variant="soft" size="sm" className={`dshx-sched-chip is-${target.enabled ? 'active' : 'paused'}`}>
+                                  {target.enabled ? t('automation.sentinel.on') : t('automation.sentinel.off')}
+                                </Badge>
+                              </div>
+                              <div className="dshx-sched-meta">
+                                {t('automation.sentinel.meta', { question: target.question, interval: String(target.intervalMin) })}
+                              </div>
+                              <div className="dshx-sched-rowops">
+                                <Button size="sm" variant="ghost" disabled={sentinelBusy} onClick={() => { void removeSentinel(target.id) }}>
+                                  {t('shell.rail.delete')}
+                                </Button>
+                                <Switch checked={target.enabled} disabled={sentinelBusy}
+                                  onCheckedChange={() => { void toggleSentinel(target) }} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    <div className="dshx-raillabel">{t('automation.sentinel.historyTitle')}</div>
+                    {sentinel.history.length === 0
+                      ? <div className="dshx-sched-empty">{t('automation.sentinel.emptyHistory')}</div>
+                      : (
+                        <div className="dshx-auto-deliveries">
+                          {sentinel.history.map((row, index) => (
+                            <div className="dshx-auto-delivery" key={index}>
+                              <span className="dshx-auto-deliverytime">{localTime(String(row.at))}</span>
+                              <span className="dshx-auto-deliverytext">{row.targetName} · {row.detail}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                  </>
                 )}
             </div>
           )}

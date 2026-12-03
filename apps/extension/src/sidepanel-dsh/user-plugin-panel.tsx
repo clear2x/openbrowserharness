@@ -70,6 +70,19 @@ export interface UserPluginItem {
   lastError?: string
 }
 
+/** One marketplace item as the market.list view returns it (annotated). */
+interface MarketItemView {
+  id: string
+  kind: 'plugin' | 'preset' | 'download'
+  name: string
+  descriptionZh: string
+  version: string
+  url?: string
+  installedVersion?: string
+  updateAvailable: boolean
+  compatible: boolean
+}
+
 /** The rpc calling face: method + payload → outcome. Injectable for tests. */
 export type PluginRpc = (method: string, payload: Record<string, unknown>) => Promise<RpcOutcome>
 
@@ -170,6 +183,41 @@ export function UserPluginPanel({
   /** Import in flight; the file input is the hidden sibling of the 导入 button. */
   const [importBusy, setImportBusy] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
+  /** 市场 section: the GitHub-sourced roster of plugins/presets/downloads. */
+  const [marketOpen, setMarketOpen] = useState(false)
+  const [marketItems, setMarketItems] = useState<MarketItemView[] | null>(null)
+  const [marketBusyId, setMarketBusyId] = useState<string | null>(null)
+
+  /** Fetch (cache-first) the market view; both origins fail → the error row. */
+  const loadMarket = useCallback(async (): Promise<void> => {
+    const result = await callRpc('market.list', {})
+    if (result.ok) {
+      const value = result.value as { items?: MarketItemView[] }
+      setMarketItems(Array.isArray(value.items) ? value.items : [])
+    } else {
+      setError(result.error?.message ?? shellT()('plugins.marketLoadFailed'))
+    }
+  }, [callRpc])
+
+  /** Install/update one item (download items just open their URL). */
+  const installMarket = (item: MarketItemView): void => {
+    if (item.kind === 'download' && typeof item.url === 'string' && item.url !== '') {
+      void chrome.tabs.create({ url: item.url })
+      return
+    }
+    setMarketBusyId(item.id)
+    setError(null)
+    void callRpc('market.install', { id: item.id }).then((result) => {
+      setMarketBusyId(null)
+      if (result.ok) {
+        setHint(shellT()('plugins.marketInstalled', { name: item.name }))
+        void loadMarket()
+        void load()
+      } else {
+        setError(result.error?.message ?? shellT()('plugins.marketInstallFailed'))
+      }
+    })
+  }
 
   const loadScreenshot = useCallback(async (): Promise<void> => {
     const result = await callRpc('capability.screenshot.get', {})
@@ -492,6 +540,9 @@ export function UserPluginPanel({
                 <button type="button" className="dshx-up-portbtn" title={t('plugins.aiGenerateTitle')} onClick={() => { setAiOpen(true); setHint(null) }}>
                   {t('plugins.aiGenerate')}
                 </button>
+                <button type="button" className="dshx-up-portbtn" title={t('plugins.marketTitle')} onClick={() => { setMarketOpen(open => !open); if (!marketOpen && marketItems === null) void loadMarket() }}>
+                  {t('plugins.market')}
+                </button>
                 <button type="button" className="dshx-up-portbtn" title={t('plugins.exportTitle')} onClick={exportRoster}>
                   {t('plugins.export')}
                 </button>
@@ -601,6 +652,55 @@ export function UserPluginPanel({
                   )
                 })}
               </ul>
+            )}
+            {marketOpen && (
+              <div className="dshx-up-market">
+                <div className="dshx-up-sechead">
+                  <span className="dshx-up-sectitle">{t('plugins.marketSectionTitle')}</span>
+                  <div className="dshx-up-secops">
+                    <button type="button" className="dshx-up-portbtn" disabled={marketBusyId !== null} onClick={() => { void loadMarket() }}>
+                      {t('plugins.marketRefresh')}
+                    </button>
+                  </div>
+                </div>
+                {marketItems === null
+                  ? <div className="dshx-up-desc">{t('plugins.marketLoading')}</div>
+                  : marketItems.length === 0
+                    ? <div className="dshx-up-desc">{t('plugins.marketEmpty')}</div>
+                    : (
+                      <ul className="dshx-up-list">
+                        {marketItems.map((item) => {
+                          const busy = marketBusyId === item.id
+                          return (
+                            <li key={item.id} className="dshx-up-item">
+                              <div className="dshx-up-itemhead">
+                                <span className="dshx-up-name" title={item.id}>{item.name}</span>
+                                <div className="dshx-up-itemactions">
+                                  {!item.compatible && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketIncompatible')}</Badge>}
+                                  {item.installedVersion !== undefined && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketInstalledVersion', { version: item.installedVersion })}</Badge>}
+                                  <Button
+                                    size="sm"
+                                    variant={item.updateAvailable ? 'primary' : 'ghost'}
+                                    disabled={busy || !item.compatible || (item.kind !== 'download' && item.installedVersion !== undefined && !item.updateAvailable)}
+                                    onClick={() => { installMarket(item) }}
+                                  >
+                                    {item.kind === 'download'
+                                      ? t('plugins.marketDownload')
+                                      : item.installedVersion === undefined
+                                        ? t('plugins.marketInstall')
+                                        : item.updateAvailable ? t('plugins.marketUpdate') : t('plugins.marketUpToDate')}
+                                  </Button>
+                                </div>
+                              </div>
+                              <div className="dshx-up-itemtitle">{t('plugins.marketVersion', { version: item.version })} · {item.kind === 'preset' ? t('plugins.marketKindPreset') : item.kind === 'plugin' ? t('plugins.marketKindPlugin') : t('plugins.marketKindDownload')}</div>
+                              <div className="dshx-up-desc">{item.descriptionZh}</div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    )}
+                <div className="dshx-up-desc">{t('plugins.marketSourceNote')}</div>
+              </div>
             )}
           </section>
           {/* Built-in capability: the user-opt-in page screenshot. Rendered as a

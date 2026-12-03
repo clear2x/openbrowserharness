@@ -86,7 +86,7 @@ export interface AiLocalStateFile {
 }
 
 /** The on-device inference capability that produced one usage record. */
-export type AiLocalCapability = 'ocr' | 'caption' | 'asr' | 'embed'
+export type AiLocalCapability = 'ocr' | 'caption' | 'asr' | 'embed' | 'decision' | 'chat'
 
 /**
  * One on-device inference record (the usage ledger's row): what ran, on

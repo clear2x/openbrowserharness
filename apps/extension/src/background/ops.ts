@@ -9,6 +9,7 @@
 import type { CdpOp, CdpResponse, TabInfo } from '../shared/protocol'
 import { cdpController, sleep } from './cdp'
 import { dockTabBesidePanel, dockWindowForNewTab } from './dock'
+import { groupAgentTab } from './agent-tab-group'
 import { captureSnapshot, evaluateInPage, invalidateSnapshotCache, pollUntilExpression, resolveSnapshotElement, waitFor } from './dom-snapshot'
 import { pressKey, typeText } from './keyboard'
 import { click, scroll } from './mouse'
@@ -213,6 +214,7 @@ export async function executeCdpOp(
         const url = requireString(params, 'url')
         const active = params['active'] !== false
         const tab = await openTab(url, active)
+        void groupAgentTab(tab.tabId) // best-effort: collect agent tabs into one group
         return { ok: true, data: tab }
       }
 
@@ -230,7 +232,9 @@ export async function executeCdpOp(
 
       case 'duplicate_tab': {
         const id = requireTabId(tabId)
-        return { ok: true, data: await tabExtOps.duplicateTab(id) }
+        const copy = await tabExtOps.duplicateTab(id)
+        void groupAgentTab(copy.tabId) // the duplicate is the agent's working copy
+        return { ok: true, data: copy }
       }
 
       case 'pin_tab': {

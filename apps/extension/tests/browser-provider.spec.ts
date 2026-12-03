@@ -149,7 +149,8 @@ describe('chrome-browser-provider', () => {
     await expect(browser.provider.tabs()).rejects.toThrow('后台服务未就绪，请稍后重试')
   })
 
-  it('screenshot refuses before any CDP traffic while the capability is opt-in', async () => {
+  it('screenshot refuses before any CDP traffic when the capability is explicitly disabled', async () => {
+    state.storage.set(SCREENSHOT_CAPABILITY_KEY, { enabled: false })
     const { browser } = boot()
     await expect(browser.provider.screenshot(1)).rejects.toThrow('网页截图能力未启用')
     // Only the capability storage read (op 'get') may have travelled — the
@@ -157,8 +158,7 @@ describe('chrome-browser-provider', () => {
     expect(state.sent.filter(call => call.op === 'screenshot')).toHaveLength(0)
   })
 
-  it('screenshot forwards to the SW once the capability is opted in', async () => {
-    state.storage.set(SCREENSHOT_CAPABILITY_KEY, { enabled: true })
+  it('screenshot forwards to the SW by default', async () => {
     const { browser } = boot()
     state.respond = (call) => {
       expect(call.op).toBe('screenshot')

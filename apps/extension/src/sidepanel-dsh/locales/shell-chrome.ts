@@ -71,6 +71,7 @@ export const shellChromeZh = {
   'shell.transcript.retry': '重试',
   'shell.transcript.copy': '复制',
   'shell.transcript.copied': '已复制',
+  'shell.transcript.imageResult': '（图片结果 ×{count}）',
 
   'shell.rail.workspace': '工作区',
   'shell.rail.pickFolderTitle': '选择一个本地文件夹，Agent 的文件工具将读写它（/local/）',
@@ -90,6 +91,7 @@ export const shellChromeZh = {
   'shell.rail.sessions': '会话',
   'shell.rail.searchPlaceholder': '搜索会话…',
   'shell.rail.untitled': '未命名会话',
+  'shell.rail.sessionRunning': '会话运行中',
   'shell.rail.renameLabel': '重命名会话',
   'shell.rail.rename': '重命名',
   'shell.rail.deleteLabel': '删除会话',
@@ -197,6 +199,7 @@ export const shellChromeEn: Record<ShellChromeLocaleKey, string> = {
   'shell.transcript.retry': 'Retry',
   'shell.transcript.copy': 'Copy',
   'shell.transcript.copied': 'Copied',
+  'shell.transcript.imageResult': '(image result ×{count})',
 
   'shell.rail.workspace': 'Workspace',
   'shell.rail.pickFolderTitle': 'Pick a local folder; the agent\'s file tools will read and write it (/local/)',
@@ -216,6 +219,7 @@ export const shellChromeEn: Record<ShellChromeLocaleKey, string> = {
   'shell.rail.sessions': 'Sessions',
   'shell.rail.searchPlaceholder': 'Search sessions…',
   'shell.rail.untitled': 'Untitled session',
+  'shell.rail.sessionRunning': 'Session running',
   'shell.rail.renameLabel': 'Rename session',
   'shell.rail.rename': 'Rename',
   'shell.rail.deleteLabel': 'Delete session',

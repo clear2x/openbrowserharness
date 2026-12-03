@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AI_LOCAL_CATALOG, assertCatalogWithinBudget } from './catalog.ts'
 import type { AiLocalModelSpec } from './catalog.ts'
 import { probeDeviceEnvironment } from './device.ts'
-import { installModel, modelInstalled, opfsModelStore, removeModel as removeModelFiles, OCR_PPOCR_MOBILE_SPEC } from './models.ts'
+import { installModel, modelInstalled, opfsModelStore, removeModel as removeModelFiles, OCR_PPOCR_MOBILE_SPEC, LAYA_MM_DECISION_SPEC } from './models.ts'
 import type { ModelBytesStore, DownloadProgress, ModelSpec } from './models.ts'
 import { captionCapable } from './caption-run.ts'
 import { decodeTo16k } from './asr-run.ts'
@@ -22,12 +22,16 @@ import { deleteTransformersModelFromCache, hasTransformersModelInCache, isTransf
 import {
   asrSelfTestInWorker,
   captionSelfTestInWorker,
+  decisionSelfTestInWorker,
   embedSelfTestInWorker,
+  generateSelfTestInWorker,
   ocrSelfTestInWorker,
   unloadModelInWorker,
   warmAsrInWorker,
   warmCaptionInWorker,
+  warmDecisionInWorker,
   warmEmbedInWorker,
+  warmGenerateInWorker,
 } from './worker-bridge.ts'
 import { AiLocalError } from './types.ts'
 import type { AiLocalStateFile, AiLocalUsageEntry, AiLocalUsageFile, DeviceProbe, ModelDownloadProgress, ModelEntryState, WebGpuTier } from './types.ts'
@@ -59,6 +63,7 @@ const USAGE_CAP = 50
  */
 const SPEC_BY_ID: Record<string, typeof OCR_PPOCR_MOBILE_SPEC> = {
   'ocr-ppocr-mobile': OCR_PPOCR_MOBILE_SPEC,
+  'decision-laya-mm': LAYA_MM_DECISION_SPEC,
 }
 
 /** How long one device probe answer stays authoritative. */
@@ -269,7 +274,11 @@ export class AiLocalManager extends Service {
         ? this.warmAsr(spec.declaredBytes, onModelProgress)
         : id === 'embed-e5-small'
           ? this.warmEmbed(spec.declaredBytes, onModelProgress)
-          : this.installOcrFiles(SPEC_BY_ID[id], spec.declaredBytes, onModelProgress, onProgress)
+          : id === 'decision-laya-mm'
+            ? this.installDecision(spec.declaredBytes, onModelProgress, onProgress)
+            : id === 'chat-qwen3-06b'
+              ? this.warmGenerate(spec.declaredBytes, onModelProgress)
+              : this.installOcrFiles(SPEC_BY_ID[id], spec.declaredBytes, onModelProgress, onProgress)
     this.installs.set(id, run)
     return this.awaitInstall(id, run)
   }
@@ -292,6 +301,22 @@ export class AiLocalManager extends Service {
       onProgress?.(fileName, fraction)
     })
     onModelProgress(tracker.markLoading())
+    return bytes
+  }
+
+  /**
+   * The decision row's install: OPFS download first (the shared lane with
+   * live progress), then the in-worker WASM session + tokenizer load — the
+   * load is the expensive stage and must not run on the main context.
+   */
+  private async installDecision(
+    declaredBytes: number,
+    onModelProgress: (progress: ModelDownloadProgress) => void,
+    onProgress?: DownloadProgress,
+  ): Promise<number> {
+    const bytes = await this.installOcrFiles(SPEC_BY_ID['decision-laya-mm'], declaredBytes, onModelProgress, onProgress)
+    onModelProgress({ percent: 0.98, totalBytes: declaredBytes, stage: 'loading', updatedAt: Date.now() })
+    await this.warmWithRetry(async () => { await warmDecisionInWorker(undefined, declaredBytes) })
     return bytes
   }
 
@@ -343,6 +368,19 @@ export class AiLocalManager extends Service {
    */
   private async warmEmbed(declaredBytes: number, onProgress: (progress: ModelDownloadProgress) => void): Promise<number> {
     await this.warmWithRetry(async () => { await warmEmbedInWorker(onProgress, declaredBytes) })
+    return declaredBytes
+  }
+
+  /**
+   * The chat row's install: gate on a real GPU adapter (WebGPU generation
+   * would silently fall back otherwise), then warm inside the AI worker.
+   */
+  private async warmGenerate(declaredBytes: number, onProgress: (progress: ModelDownloadProgress) => void): Promise<number> {
+    const probe = await this.probe()
+    if (!captionCapable(probe.webgpu)) {
+      throw new AiLocalError('生成模型需要真实 GPU（WebGPU）；此设备建议使用 Laya 决策模型', 'AI_LOCAL_MODEL_UNAVAILABLE')
+    }
+    await this.warmWithRetry(async () => { await warmGenerateInWorker(onProgress, declaredBytes) })
     return declaredBytes
   }
 
@@ -451,6 +489,28 @@ export class AiLocalManager extends Service {
         }
         await this.recordUsage({ capability: 'embed', model: 'e5-small', durationMs: Date.now() - startedAt, detail: `相关 ${related.toFixed(3)} > 无关 ${unrelated.toFixed(3)}`, selfTest: true })
         return { ok: true, lines: [`相关 ${related.toFixed(3)} > 无关 ${unrelated.toFixed(3)}`] }
+      }
+      if (id === 'decision-laya-mm') {
+        // The sentinel's local gate: the self-proof loads the stack and runs
+        // a stable page and a changed page; the recorded outcome shows both
+        // action probabilities for later calibration.
+        if (!(await modelInstalled(LAYA_MM_DECISION_SPEC, this.bytesStore))) {
+          return { ok: false, error: '决策模型未安装' }
+        }
+        const startedAt = Date.now()
+        const result = await decisionSelfTestInWorker() as { lines?: string[] }
+        const lines = result.lines ?? []
+        await this.recordUsage({ capability: 'decision', model: 'Laya-mmBERT', durationMs: Date.now() - startedAt, detail: (lines.join(' ') || '(空)').slice(0, 80), selfTest: true })
+        return { ok: lines.length > 0, ...(lines.length > 0 ? { lines } : {}) }
+      }
+      if (id === 'chat-qwen3-06b') {
+        // The generation lane's arithmetic probe: coherent decode + right
+        // answer proves the WebGPU graph end to end.
+        const startedAt = Date.now()
+        const result = await generateSelfTestInWorker() as { lines?: string[] }
+        const lines = result.lines ?? []
+        await this.recordUsage({ capability: 'chat', model: 'Qwen3-0.6B', durationMs: Date.now() - startedAt, detail: (lines.join(' ') || '(空)').slice(0, 80), selfTest: true })
+        return { ok: lines.length > 0, ...(lines.length > 0 ? { lines } : {}) }
       }
       if (!(await modelInstalled(OCR_PPOCR_MOBILE_SPEC, this.bytesStore))) {
         return { ok: false, error: 'OCR 模型未安装' }

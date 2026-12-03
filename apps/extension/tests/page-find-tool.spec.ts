@@ -242,7 +242,7 @@ describe('find render', () => {
         { tag: 'a', role: 'link', text: '首页', selector: markerSelector(1), score: 0.212 },
       ],
     })
-    expect(text).toContain('[本地AI·嵌入]')
+    expect(text).toContain('[本地AI·嵌入 / e5-small]')
     expect(text).toContain('「登录账号」(相关度 0.919，selector: [data-dsh-find="6"])')
     expect(text).toContain('「首页」(相关度 0.212')
     expect(text).not.toContain('index')

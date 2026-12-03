@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "feishu-cli-download",
+      "kind": "download",
+      "name": "飞书 CLI / 开放平台",
+      "descriptionZh": "飞书开放平台下载页（CLI 与应用凭证）。安装后可将哨兵/游戏 Agent 的决策建议通过飞书 Webhook 通知出去。",
+      "version": "1.0.0",
+      "url": "https://open.feishu.cn/document/home/develop-a-bot-in-5-minutes"
+    },
+    {
+      "id": "preset-stock-sentinel",
+      "kind": "preset",
+      "name": "盯盘哨兵预设",
+      "descriptionZh": "与哨兵 tab 配套的 Agent 预设：收到哨兵升级证据后，核对数据来源、给出决策建议（利多/利空/中性 + 依据），并注明是观点而非投资建议。",
+      "version": "1.0.0",
+      "file": "presets/stock-sentinel.json"
+    }
+  ]
+}

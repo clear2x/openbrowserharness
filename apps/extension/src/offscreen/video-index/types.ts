@@ -274,6 +274,22 @@ export interface FrameEvidenceEntry {
   createdAt: number
 }
 
+/** One local-model invocation recorded inside a video_index tool call. */
+export interface LocalModelInvocation {
+  capability: 'ocr' | 'caption' | 'asr'
+  model: string
+  durationMs: number
+  detail?: string
+}
+
+/** One sampled frame returned by `video_index(action="scan")`. */
+export interface ScannedVideoFrame {
+  timestampMs: number
+  seekedToMs: number
+  ocrLines?: string[]
+  caption?: string
+}
+
 /**
  * The model-facing tool outcome. One flat shape across actions keeps the
  * tool's output schema honest: fields populate per action, everything else
@@ -281,7 +297,7 @@ export interface FrameEvidenceEntry {
  */
 export interface VideoIndexToolValue {
   ok: boolean
-  action: 'index' | 'query' | 'status' | 'list' | 'remove' | 'zoom'
+  action: 'index' | 'query' | 'status' | 'list' | 'remove' | 'zoom' | 'scan'
   /** Set when `ok` is false: the localized, actionable failure. */
   error?: string
   videoKey?: string
@@ -325,6 +341,10 @@ export interface VideoIndexToolValue {
   ocrLines?: string[]
   /** The local VLM's one-sentence description of the zoom frame. */
   caption?: string
+  /** Local on-device models invoked during this tool call (shown in trajectory). */
+  localModels?: LocalModelInvocation[]
+  /** Sampled frames returned by `scan`. */
+  frames?: ScannedVideoFrame[]
 }
 
 /**

@@ -67,6 +67,22 @@ export async function storageGet(keys: string[] | null): Promise<Record<string, 
   return sendViaSw({ channel: STORAGE_CHANNEL, op: 'get', keys })
 }
 
+/**
+ * The extension's manifest version, readable in EVERY context: offscreen
+ * documents lack `chrome.runtime.getManifest`, so there the read routes
+ * through the SW (same pattern as the storage lane above).
+ */
+export async function extensionVersion(): Promise<string> {
+  type RuntimeFace = { getManifest?: () => { version: string }; sendMessage?: (msg: unknown) => Promise<unknown> }
+  const runtime = (globalThis as { chrome?: { runtime?: RuntimeFace } }).chrome?.runtime
+  const send = runtime?.sendMessage
+  if (runtime?.getManifest !== undefined) return runtime.getManifest().version
+  if (send === undefined) throw new Error('扩展版本读取失败（chrome.runtime 不可用）')
+  const response = await send({ k: 'dsh-manifest-version' }) as { ok?: boolean; version?: string } | undefined
+  if (response?.ok === true && typeof response.version === 'string') return response.version
+  throw new Error('扩展版本读取失败（后台服务未就绪）')
+}
+
 export async function storageSet(items: Record<string, unknown>): Promise<void> {
   const local = localStorageApi()
   if (local !== undefined) return local.local.set(items)

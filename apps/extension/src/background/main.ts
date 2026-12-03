@@ -304,6 +304,101 @@ async function handleSenseCaptureRequest(message: SenseCaptureRequest): Promise<
   }
 }
 
+// ───────────────────────── sentinel/game page access ─────────────────────────
+// The sentinel and game-agent page reads/clicks deliberately avoid the CDP
+// debugger lane: the debugger is exclusive per tab, so a background check
+// collides with the agent's own debugging sessions (canceled_by_user).
+// chrome.scripting injects one fixed operation function (extract / click /
+// canvas-click) — no arbitrary code, no debugger.
+
+/** Wire shape of `dsh-page-op` (offscreen → SW). */
+interface PageOpRequest {
+  k: 'dsh-page-op'
+  tabId: number
+  op: 'extract' | 'click' | 'canvas-click'
+  index?: number
+}
+
+function isPageOpRequest(message: unknown): message is PageOpRequest {
+  if (typeof message !== 'object' || message === null) return false
+  const candidate = message as { k?: unknown; op?: unknown; tabId?: unknown }
+  return candidate.k === 'dsh-page-op'
+    && (candidate.op === 'extract' || candidate.op === 'click' || candidate.op === 'canvas-click')
+    && typeof candidate.tabId === 'number'
+}
+
+/** The one injected operation (serialized by chrome.scripting; args only). */
+function pageOpFunc(op: 'extract' | 'click' | 'canvas-click', index: number | null): unknown {
+  const selectorFor = (): string => op === 'canvas-click' ? 'canvas' : 'button, a, [role="button"], canvas'
+  if (op === 'extract') {
+    const text = (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 2000)
+    const nodes = [...document.querySelectorAll('button, a, [role="button"], canvas')].slice(0, 24)
+    const actions = nodes
+      .map((node, nodeIndex) => ({ index: nodeIndex, tag: node.tagName.toLowerCase(), text: (node.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 40) }))
+      .filter(action => action.tag === 'canvas' || action.text.length > 0)
+      .slice(0, 12)
+    return JSON.stringify({ text, actions })
+  }
+  const nodes = [...document.querySelectorAll(selectorFor())].slice(0, 24)
+  const node = nodes[index ?? -1] as HTMLElement | undefined
+  if (node === undefined) return 'missing'
+  if (op === 'canvas-click') {
+    const rect = node.getBoundingClientRect()
+    const x = Math.round(rect.left + rect.width / 2)
+    const y = Math.round(rect.top + rect.height / 2)
+    for (const type of ['pointerdown', 'pointerup', 'click']) {
+      node.dispatchEvent(new PointerEvent(type, { bubbles: true, clientX: x, clientY: y, pointerId: 1 }))
+    }
+    return 'clicked'
+  }
+  node.click()
+  return 'clicked'
+}
+
+/** Run one page op via chrome.scripting (no debugger; background tabs fine). */
+async function handlePageOpRequest(message: PageOpRequest): Promise<{ ok: boolean; result?: string; error?: string }> {
+  try {
+    const results = await chrome.scripting.executeScript({
+      target: { tabId: message.tabId },
+      func: pageOpFunc,
+      args: [message.op, message.index ?? null],
+    })
+    const result = (results[0] as { result?: unknown } | undefined)?.result
+    return { ok: true, result: typeof result === 'string' ? result : '' }
+  } catch (err: unknown) {
+    warn('页面注入操作失败：', errText(err))
+    return { ok: false, error: errText(err) }
+  }
+}
+
+/** Wire shape of `dsh-sentinel-capture` (offscreen → SW). */
+interface SentinelCaptureRequest {
+  k: 'dsh-sentinel-capture'
+  tabId: number
+}
+
+function isSentinelCaptureRequest(message: unknown): message is SentinelCaptureRequest {
+  return typeof message === 'object' && message !== null
+    && (message as { k?: unknown }).k === 'dsh-sentinel-capture'
+    && typeof (message as { tabId?: unknown }).tabId === 'number'
+}
+
+/** Capture the target tab for the sentinel's visual mode: activate it in
+    its own window (captureVisibleTab reads the VISIBLE tab; no focus steal),
+    then shoot at OCR-legible quality. */
+async function handleSentinelCaptureRequest(message: SentinelCaptureRequest): Promise<{ ok: boolean; dataUrl?: string; error?: string }> {
+  try {
+    const tab = await chrome.tabs.get(message.tabId)
+    if (tab.windowId === undefined) return { ok: false, error: '无法定位标签页所在窗口' }
+    if (!tab.active) await chrome.tabs.update(message.tabId, { active: true })
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 90 })
+    return { ok: true, dataUrl }
+  } catch (err: unknown) {
+    warn('哨兵视觉帧采集失败：', errText(err))
+    return { ok: false, error: errText(err) }
+  }
+}
+
 // OAuth callback intercept: the platform redirects the approved browser to a
 const OAUTH_INTERCEPT_RULE_ID = 1
 const oauthInterceptRule = {
@@ -343,6 +438,27 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
   if (isSenseCaptureRequest(message)) {
     // 实时陪看帧采集：captureVisibleTab 是 SW 专属 API（offscreen 没有）。
     void handleSenseCaptureRequest(message).then((response) => {
+      sendResponse(response)
+    })
+    return true // asynchronous sendResponse
+  }
+  if (isPageOpRequest(message)) {
+    // 哨兵/游戏的页面读取与点击：chrome.scripting 注入（不经 CDP 调试器
+    // ——调试器通道与代理的调试会话互斥，后台检查会被 canceled_by_user 打断）。
+    void handlePageOpRequest(message).then((response) => {
+      sendResponse(response)
+    })
+    return true // asynchronous sendResponse
+  }
+  if (typeof message === 'object' && message !== null && (message as { k?: unknown }).k === 'dsh-manifest-version') {
+    // offscreen documents lack chrome.runtime.getManifest; the SW reads it.
+    sendResponse({ ok: true, version: chrome.runtime.getManifest().version })
+    return false
+  }
+  if (isSentinelCaptureRequest(message)) {
+    // 哨兵视觉帧采集：captureVisibleTab（先激活目标标签页到其窗口前台），
+    // 高画质供端侧 OCR 读数。
+    void handleSentinelCaptureRequest(message).then((response) => {
       sendResponse(response)
     })
     return true // asynchronous sendResponse
@@ -411,16 +527,33 @@ chrome.debugger.onEvent.addListener((source, method, params) => {
 // ───────────────────────── watchdog alarm ─────────────────────────
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name !== WATCHDOG_ALARM) return
-  void watchdogCheck().catch((err: unknown) => {
-    warn('看门狗检查失败：', errText(err))
-  })
+  if (alarm.name === WATCHDOG_ALARM) {
+    void watchdogCheck().catch((err: unknown) => {
+      warn('看门狗检查失败：', errText(err))
+    })
+    return
+  }
+  // The watch-sentinel tick: forward to the offscreen engine (the SW has no
+  // page/worker access; the engine host listens for this message).
+  if (alarm.name === 'dsh-sentinel-tick') {
+    void chrome.runtime.sendMessage({ k: 'dsh-sentinel-tick' }).catch(() => {
+      // Offscreen asleep: the next tick retries (alarms keep firing).
+    })
+  }
 })
 
 try {
   void chrome.alarms.create(WATCHDOG_ALARM, { periodInMinutes: 1 })
 } catch (err) {
   warn('创建看门狗定时器失败：', errText(err))
+}
+
+// The watch-sentinel's one-minute heartbeat: the engine paces per-target
+// checks by their own interval, so a single tick carries every target.
+try {
+  void chrome.alarms.create('dsh-sentinel-tick', { periodInMinutes: 1 })
+} catch (err) {
+  warn('创建哨兵定时器失败：', errText(err))
 }
 
 // ───────────────────────── side panel & startup recovery ─────────────────────────

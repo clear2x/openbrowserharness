@@ -191,5 +191,5 @@ export function formatFindOutput(value: PageFindRelatedValue): string {
   const lines = value.candidates.map((candidate, position) =>
     `${String(position + 1)}. <${candidate.tag}${candidate.role === undefined ? '' : ` role=${candidate.role}`}> 「${candidate.text}」(相关度 ${candidate.score.toFixed(3)}，selector: ${candidate.selector})`,
   )
-  return `[本地AI·嵌入] 与「${value.task}」最相关的 ${String(value.candidates.length)} 个页面元素（本地 e5-small 排序；selector 可直接用于 page_click / page_type / page_batch_actions，页面跳转或下一次 page_find_related 后失效）：\n${lines.join('\n')}`
+  return `[本地AI·嵌入 / e5-small] 与「${value.task}」最相关的 ${String(value.candidates.length)} 个页面元素（本地 e5-small 排序；selector 可直接用于 page_click / page_type / page_batch_actions，页面跳转或下一次 page_find_related 后失效）：\n${lines.join('\n')}`
 }

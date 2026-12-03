@@ -81,13 +81,12 @@ export async function isCapabilityEnabled(key: string, fallback: boolean): Promi
 }
 
 /**
- * Whether the user opted the 网页截图 capability in (the UserPluginPanel's
- * built-in row). The flag lives in chrome.storage (defaults OFF — a capture
- * is opt-in) and is read per call so a toggle applies to the very next tool
- * call without an engine reload.
+ * Whether the 网页截图 capability is enabled (the UserPluginPanel's built-in
+ * row). The flag lives in chrome.storage (defaults ON) and is read per call so
+ * a toggle applies to the very next tool call without an engine reload.
  */
 export async function isScreenshotCapabilityEnabled(): Promise<boolean> {
-  return isCapabilityEnabled(SCREENSHOT_CAPABILITY_KEY, false)
+  return isCapabilityEnabled(SCREENSHOT_CAPABILITY_KEY, true)
 }
 
 /** This plugin has no config. */

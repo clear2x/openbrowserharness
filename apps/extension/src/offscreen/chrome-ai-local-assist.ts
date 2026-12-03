@@ -228,30 +228,30 @@ export interface PageDescribeValue {
 
 /** Render `page_ocr` output for the model. */
 export function formatOcrOutput(value: PageOcrValue): string {
-  if (value.error !== undefined) return `[本地AI·OCR] 失败：${value.error}`
+  if (value.error !== undefined) return `[本地AI·OCR / PP-OCRv4-mobile] 失败：${value.error}`
   const scope = value.selector !== undefined
     ? (value.cropped === true ? `元素 ${value.selector}` : `视口（元素 ${value.selector} 未在当前视口内，已退回整视口）`)
     : '当前视口'
-  if (value.lines.length === 0) return `[本地AI·OCR] 已扫描${scope}（tab ${String(value.tabId)}），未识别出明显文字。`
-  return `[本地AI·OCR] 从${scope}（tab ${String(value.tabId)}）提取到 ${String(value.lines.length)} 行文字：\n${value.lines.join('\n')}`
+  if (value.lines.length === 0) return `[本地AI·OCR / PP-OCRv4-mobile] 已扫描${scope}（tab ${String(value.tabId)}），未识别出明显文字。`
+  return `[本地AI·OCR / PP-OCRv4-mobile] 从${scope}（tab ${String(value.tabId)}）提取到 ${String(value.lines.length)} 行文字：\n${value.lines.join('\n')}`
 }
 
 /** Render `page_describe_image` output for the model. */
 export function formatDescribeOutput(value: PageDescribeValue): string {
-  if (value.error !== undefined) return `[本地AI·视觉] 失败：${value.error}`
+  if (value.error !== undefined) return `[本地AI·视觉 / SmolVLM2-256M] 失败：${value.error}`
   const scope = value.selector !== undefined
     ? (value.cropped === true ? `元素 ${value.selector}` : `视口（元素 ${value.selector} 未在当前视口内，已退回整视口）`)
     : '当前视口'
   const parts: string[] = []
   if (value.caption !== undefined && value.caption !== '') {
-    parts.push(`[本地AI·视觉] ${scope}（tab ${String(value.tabId)}）画面描述：${value.caption}`)
+    parts.push(`[本地AI·视觉 / SmolVLM2-256M] ${scope}（tab ${String(value.tabId)}）画面描述：${value.caption}`)
   } else if (value.degradedReason !== undefined) {
-    parts.push(`[本地AI·视觉] ${value.degradedReason}`)
+    parts.push(`[本地AI·视觉 / SmolVLM2-256M] ${value.degradedReason}`)
   }
   if (value.ocrLines !== undefined && value.ocrLines.length > 0) {
-    parts.push(`[本地AI·OCR] 同画面提取文字（${String(value.ocrLines.length)} 行）：\n${value.ocrLines.join('\n')}`)
+    parts.push(`[本地AI·OCR / PP-OCRv4-mobile] 同画面提取文字（${String(value.ocrLines.length)} 行）：\n${value.ocrLines.join('\n')}`)
   } else if (parts.length === 0) {
-    parts.push(`[本地AI·视觉] 已分析${scope}，未提取到画面描述或文字。`)
+    parts.push(`[本地AI·视觉 / SmolVLM2-256M] 已分析${scope}，未提取到画面描述或文字。`)
   }
   return parts.join('\n\n')
 }

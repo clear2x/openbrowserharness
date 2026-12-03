@@ -50,6 +50,25 @@ export const OCR_PPOCR_MOBILE_SPEC: ModelSpec = {
   ],
 }
 
+/**
+ * The Laya System-1 decision model (mmBERT-base encoder + typed decision
+ * head + RL action head with the built-in `escalate` abstain primitive):
+ * the codenamev ONNX export of the multilingual checkpoint. The fp16-on-disk
+ * graph widens weights to fp32 in-graph, exactly like upstream's load path.
+ */
+export const LAYA_MM_DECISION_SPEC: ModelSpec = {
+  modelId: 'decision-laya-mm',
+  origin: 'https://huggingface.co',
+  mirrorOrigin: 'https://hf-mirror.com',
+  files: [
+    { name: 'model.onnx', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/model.onnx', bytes: 646_693_695 },
+    { name: 'tokenizer.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer.json', bytes: 34_363_188 },
+    { name: 'tokenizer_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer_config.json', bytes: 524 },
+    { name: 'rl_agent_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/rl_agent_config.json', bytes: 472 },
+    { name: 'onnx_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/onnx_config.json', bytes: 428 },
+  ],
+}
+
 /** Download failure with a stable code for the card and probes. */
 export class ModelDownloadError extends Error {
   readonly code: 'MODEL_FETCH_FAILED' | 'MODEL_SIZE_MISMATCH'

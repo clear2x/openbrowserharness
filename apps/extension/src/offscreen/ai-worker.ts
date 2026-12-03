@@ -18,13 +18,15 @@ import { captionFrame, captionSelfTestInWorker, unloadCaptionStack, warmCaptionS
 import { transcribe, unloadAsrPipeline, warmAsrPipeline } from './ai-runtime/asr-run.ts'
 import { DEFAULT_ASR_BUDGET_MS } from './ai-runtime/asr-pacing.ts'
 import { runOcr } from './ai-runtime/ocr-run.ts'
+import { decisionSelfTestInWorker, runDecision, runDecisionChoice, unloadDecisionStack, warmDecisionStack } from './ai-runtime/decision-run.ts'
+import { generateSelfTestInWorker, generateText, unloadGeneratePipeline, warmGeneratePipeline } from './ai-runtime/generate-run.ts'
 import { embedSelfTestInWorker, embedQueryAndPassages, unloadEmbedPipeline, warmEmbedPipeline } from './ai-runtime/embed-run.ts'
 import { FileProgressTracker } from './ai-runtime/progress.ts'
 import type { ModelDownloadProgress } from './ai-runtime/types.ts'
 
 interface WorkerRequest {
   id: number
-  kind: 'warmAsr' | 'warmCaption' | 'warmEmbed' | 'unload' | 'ocr' | 'caption' | 'transcribe' | 'ocrSelfTest' | 'captionSelfTest' | 'asrSelfTest' | 'embedSelfTest' | 'embed'
+  kind: 'warmAsr' | 'warmCaption' | 'warmEmbed' | 'warmDecision' | 'warmGenerate' | 'unload' | 'ocr' | 'caption' | 'transcribe' | 'ocrSelfTest' | 'captionSelfTest' | 'asrSelfTest' | 'embedSelfTest' | 'embed' | 'decisionSelfTest' | 'decide' | 'decideChoice' | 'generate' | 'generateSelfTest'
   /** The RGBA frame pixels (ocr), a PNG data URL (caption), or decoded mono-16k samples (asr). */
   pixels?: Uint8ClampedArray
   width?: number
@@ -43,6 +45,16 @@ interface WorkerRequest {
   passages?: string[]
   related?: string
   unrelated?: string
+  /** The page-state text and question of one local yes/no decision (decide). */
+  stateText?: string
+  question?: string
+  /** The choice question's instruction and option map (decideChoice). */
+  instruction?: string
+  options?: Record<string, string>
+  /** The chat prompt and token cap of one local generation (generate); the
+      names avoid the caption `prompt` field above. */
+  genPrompt?: string
+  genMaxTokens?: number
 }
 
 /** Reply to the main thread with a settled result. */
@@ -83,10 +95,23 @@ async function handle(request: WorkerRequest): Promise<unknown> {
     case 'warmEmbed':
       await warmEmbedPipeline(makeProgressReporter(request.id, request.declaredBytes ?? 113 * 1024 * 1024))
       return { warmed: true }
+    case 'warmDecision':
+      // Loads the OPFS-installed graph into the worker's WASM session (no
+      // download here — the installer owns the transfer; this warms the load
+      // after install and reports stage progress for the card).
+      await warmDecisionStack(makeProgressReporter(request.id, request.declaredBytes ?? 681 * 1024 * 1024))
+      return { warmed: true }
+    case 'warmGenerate':
+      // Downloads + pipeline creation (transformers.js cache lane, like the
+      // asr/embed rows) for the WebGPU generation model.
+      await warmGeneratePipeline(makeProgressReporter(request.id, request.declaredBytes ?? 581 * 1024 * 1024))
+      return { warmed: true }
     case 'unload':
       if (request.modelId === 'embed-e5-small') unloadEmbedPipeline()
       else if (request.modelId === 'caption-smolvlm2-256m') unloadCaptionStack()
       else if (request.modelId === 'asr-whisper-base') unloadAsrPipeline()
+      else if (request.modelId === 'decision-laya-mm') unloadDecisionStack()
+      else if (request.modelId === 'chat-qwen3-06b') unloadGeneratePipeline()
       return { unloaded: true }
     case 'embed': {
       if (request.query === undefined || request.passages === undefined) throw new Error('embed 请求缺 query/passages')
@@ -140,6 +165,27 @@ async function handle(request: WorkerRequest): Promise<unknown> {
     }
     case 'captionSelfTest':
       return await captionSelfTestInWorker()
+    case 'decisionSelfTest': {
+      const outcome = await decisionSelfTestInWorker()
+      return { lines: outcome.lines }
+    }
+    case 'decide': {
+      if (request.stateText === undefined || request.question === undefined) throw new Error('decide 请求缺 stateText/question')
+      return await runDecision(request.stateText, request.question)
+    }
+    case 'decideChoice': {
+      if (request.stateText === undefined || request.instruction === undefined || request.options === undefined) {
+        throw new Error('decideChoice 请求缺 stateText/instruction/options')
+      }
+      return await runDecisionChoice(request.stateText, request.instruction, request.options)
+    }
+    case 'generate': {
+      if (request.genPrompt === undefined) throw new Error('generate 请求缺 genPrompt')
+      const text = await generateText(request.genPrompt, typeof request.genMaxTokens === 'number' ? request.genMaxTokens : 64)
+      return { text }
+    }
+    case 'generateSelfTest':
+      return await generateSelfTestInWorker()
     case 'asrSelfTest': {
       if (request.samples === undefined) {
         await warmAsrPipeline()

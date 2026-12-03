@@ -209,6 +209,70 @@ export const warmEmbedInWorker = (
   onProgress,
 )
 
+/**
+ * Load the decision model's WASM session inside the worker (the OPFS
+ * download has already run; this warms the in-worker load).
+ */
+export const warmDecisionInWorker = (
+  onProgress?: (progress: ModelDownloadProgress) => void,
+  declaredBytes?: number,
+): Promise<unknown> => callWorker(
+  'warmDecision',
+  declaredBytes === undefined ? {} : { declaredBytes },
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_ATTEMPTS,
+  undefined,
+  onProgress,
+)
+
+/** The decision row's worker-side self-test (load + two fixed probes). */
+export const decisionSelfTestInWorker = (): Promise<unknown> => callWorker('decisionSelfTest', {}, 420_000)
+
+/**
+ * One local yes/no decision over a page state (the sentinel's gate and the
+ * `sentinel_check` tool's engine).
+ * @param stateText - the page-state snapshot text.
+ * @param question - the yes/no question instruction.
+ * @returns the DecisionOutcome (action probabilities + latency).
+ */
+export const decideInWorker = (stateText: string, question: string): Promise<unknown> =>
+  callWorker('decide', { stateText, question }, 240_000)
+
+/**
+ * One local choice decision over a state (the game agent's core primitive).
+ * @param stateText - the game/page state text.
+ * @param instruction - the choice question's instruction.
+ * @param options - option label → criterion text.
+ * @returns the ChoiceOutcome (chosen key + distribution).
+ */
+export const decideChoiceInWorker = (stateText: string, instruction: string, options: Record<string, string>): Promise<unknown> =>
+  callWorker('decideChoice', { stateText, instruction, options }, 240_000)
+
+/** Warm the generation pipeline (downloads + WebGPU pipeline creation). */
+export const warmGenerateInWorker = (
+  onProgress?: (progress: ModelDownloadProgress) => void,
+  declaredBytes?: number,
+): Promise<unknown> => callWorker(
+  'warmGenerate',
+  declaredBytes === undefined ? {} : { declaredBytes },
+  DEFAULT_TIMEOUT_MS,
+  DEFAULT_ATTEMPTS,
+  undefined,
+  onProgress,
+)
+
+/**
+ * One local generation (the game agent's chat face).
+ * @param prompt - the full prompt text.
+ * @param maxNewTokens - the completion cap.
+ * @returns `{ text }`.
+ */
+export const generateInWorker = (prompt: string, maxNewTokens = 64): Promise<unknown> =>
+  callWorker('generate', { genPrompt: prompt, genMaxTokens: maxNewTokens }, 300_000)
+
+/** The chat row's arithmetic self-test (WebGPU graph + coherent decode). */
+export const generateSelfTestInWorker = (): Promise<unknown> => callWorker('generateSelfTest', {}, 300_000)
+
 /** Release one model's cached pipeline inside the worker (no-op if no worker is live). */
 export async function unloadModelInWorker(modelId: string): Promise<void> {
   if (worker === undefined) return

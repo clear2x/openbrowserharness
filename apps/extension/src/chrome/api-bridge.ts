@@ -91,7 +91,7 @@ import type {} from '@deepseek-ai/dsh-mcp-manager'
 // program (see the composition-row comment in offscreen/main.ts).
 import type { ScheduleCreateRequest, ScheduleEditRequest } from '@deepseek-ai/dsh-schedule/runtime'
 import type {} from '@deepseek-ai/dsh-schedule/runtime'
-import { storageGet, storageSet } from './storage-client'
+import { storageGet, storageSet, extensionVersion } from './storage-client'
 import { listStoredSkills, removeStoredSkill, writeStoredSkill } from './skill-storage'
 import type { StoredSkill } from './skill-storage'
 import { INTERACTION_ALERT_CHANNEL, OAUTH_CALLBACK_ORIGIN } from '../shared/protocol'
@@ -153,6 +153,16 @@ import { PRESET_MODELS_NS, loadPresetUserModels, setPresetUserModels } from './l
  */
 import type {} from '@deepseek-ai/dsh-agent-presets'
 import { SCREENSHOT_CAPABILITY_KEY, isCapabilityEnabled } from './browser-provider'
+import { routeAgentPreset } from '../offscreen/preset-auto-router.ts'
+import { embedInWorker } from '../offscreen/ai-runtime/worker-bridge.ts'
+import { decideInWorker } from '../offscreen/ai-runtime/worker-bridge.ts'
+import { listTargets, saveTargets, listHistory, runAllSentinels, sessionSink } from '../offscreen/watch-sentinel.ts'
+import type { SentinelHost, SentinelTarget } from '../offscreen/watch-sentinel.ts'
+import { recommendDecisionModel } from '../offscreen/ai-runtime/recommend.ts'
+import { captureVisualFromDataUrl } from '../offscreen/visual-state.ts'
+import { exportTrainingJsonl } from '../offscreen/training-log.ts'
+import { pageText, captureTab } from '../offscreen/page-access.ts'
+import { marketView, installMarketItem } from './marketplace.ts'
 import {
   CAPABILITY_FALLBACKS,
   isCapabilityKey,
@@ -424,6 +434,25 @@ function unavailable(method: string): never {
  */
 function attachmentsOf(ctx: Context): AttachmentStore | undefined {
   return ctx.reflect.get('attachments', false) as AttachmentStore | undefined
+}
+
+/** The watch-sentinel engine host over this composition: chrome.storage for
+    the roster/history, the browser provider for page access, the AI worker
+    for the local decision, and the session-inbox escalation sink. */
+function sentinelHost(ctx: Context): SentinelHost {
+  return {
+    storageGet,
+    storageSet,
+    provider: () => ctx.browser.provider,
+    pageText: async tabId => await pageText(tabId),
+    visualState: async tabId => await captureVisualFromDataUrl(await captureTab(tabId)),
+    decide: async (stateText, question) => await decideInWorker(stateText, question) as {
+      answerProb: number
+      escalateProb: number
+      latencyMs: number
+    },
+    deliver: sessionSink(ctx),
+  }
 }
 
 // ───────────────────────── durable prompt images ─────────────────────────
@@ -1853,8 +1882,13 @@ export function apply(ctx: Context, _config: Config): void {
       context so BOTH registration sites (the create-time setup hook and
       applyPresetToAgent) track the same slot. */
   const presetSectionDisposers = new WeakMap<Context, () => void>()
+  /** Last applied preset id per session (used by automatic preset routing). */
+  const sessionActivePreset = new Map<string, string>()
+  /** Sessions where the user explicitly picked a preset — auto-routing skips them. */
+  const manuallyLockedSessions = new Set<string>()
 
   const applyPresetToAgent = (agent: Agent, preset: StoredAgentPreset): void => {
+    sessionActivePreset.set(agent.session.id, preset.id)
     if (selections.has(agent)) {
       applySelection(agent, preset.provider === undefined && preset.model === undefined
         ? engineDefaultSelection()
@@ -3002,15 +3036,15 @@ export function apply(ctx: Context, _config: Config): void {
     },
 
     'capability.screenshot.get': async () => {
-      // The opt-in flag lives in chrome.storage so the provider's next call
-      // sees a toggle without an engine reload; a failed read reports OFF
-      // (the provider-side default) rather than guessing.
+      // The flag lives in chrome.storage (defaults ON) so the provider's next
+      // call sees a toggle without an engine reload; a failed read falls back
+      // to the provider-side default.
       try {
         const stored = await storageGet([SCREENSHOT_CAPABILITY_KEY])
         const flag = (stored)[SCREENSHOT_CAPABILITY_KEY] as { enabled?: unknown } | undefined
-        return { enabled: flag?.enabled === true }
+        return { enabled: typeof flag?.enabled === 'boolean' ? flag.enabled : true }
       } catch {
-        return { enabled: false }
+        return { enabled: true }
       }
     },
 
@@ -3121,6 +3155,54 @@ export function apply(ctx: Context, _config: Config): void {
         }
       }
       const agent = await ensureAgent(sessionId)
+      if (!manuallyLockedSessions.has(sessionId)) {
+        try {
+          const userText = parts
+            .filter((part): part is { type: 'text'; text: string } => part.type === 'text')
+            .map(part => part.text)
+            .join('\n')
+          let activeTabUrl: string | undefined
+          try {
+            const browserSvc = ctx.reflect.get('browser', false) as { provider?: { tabs(): Promise<Array<{ active?: boolean; url?: string }>> } } | undefined
+            const tabs = await browserSvc?.provider?.tabs()
+            activeTabUrl = tabs?.find(t => t.active)?.url
+          } catch {
+            // Active-tab URL is best-effort for routing.
+          }
+          const aiLocalSvc = ctx.reflect.get('aiLocal', false) as { catalog?(): Promise<Array<{ id: string; status: string }>> } | undefined
+          let embedReady = false
+          try {
+            const rows = await aiLocalSvc?.catalog?.()
+            embedReady = rows?.some(r => r.id === 'embed-e5-small' && r.status === 'ready') === true
+          } catch {
+            // Local AI readiness probe is best-effort.
+          }
+          const roster = await agentPresetRoster()
+          const currentPresetId = sessionActivePreset.get(sessionId) ?? await storedDefaultPresetId()
+          const decision = await routeAgentPreset({
+            userText,
+            ...(activeTabUrl === undefined ? {} : { activeTabUrl }),
+            presets: roster.presets,
+            currentPresetId,
+            ...(embedReady
+              ? {
+                embed: (query: string, passages: string[]) =>
+                  embedInWorker(query, passages) as Promise<{ query: number[]; passages: number[][] }>,
+              }
+              : {}),
+          })
+          if (decision !== undefined) {
+            const nextPreset = await resolveAgentPreset(decision.presetId)
+            assertPresetServable(nextPreset)
+            applyPresetToAgent(agent, nextPreset)
+            await applyPresetCapabilities(nextPreset)
+            agent.session.append('agent-preset/selected', { agentPreset: nextPreset.id })
+            log(`auto-route preset: ${currentPresetId} -> ${nextPreset.id} (${decision.reason})`)
+          }
+        } catch {
+          // Auto-routing must never block sending a user prompt.
+        }
+      }
       try {
         const durable = await durablePromptContent(agent, parts)
         const message = createUserMessage({
@@ -3475,6 +3557,7 @@ export function apply(ctx: Context, _config: Config): void {
       })
       assertPresetServable(preset)
       const agent = await ensureAgent(sessionId)
+      manuallyLockedSessions.add(sessionId)
       applyPresetToAgent(agent, preset)
       await applyPresetCapabilities(preset)
       agent.session.append('agent-preset/selected', { agentPreset: preset.id })
@@ -3760,6 +3843,97 @@ export function apply(ctx: Context, _config: Config): void {
       return Promise.resolve(ctx.schedule.remoteHistory(request))
     },
 
+    // ---- 哨兵（watch-sentinel 引擎的面）----
+    // 自动化面板的哨兵卡 CRUD + 单次运行 + 历史列表。引擎宿主（tick 监听
+    // 与升级投递）在 chrome-sentinel-host；这里只做存储与前台运行面。
+    'sentinel.list': async () => {
+      const roster = await listTargets(sentinelHost(ctx))
+      const history = await listHistory(sentinelHost(ctx))
+      return { targets: roster, history: history.slice(0, 30) }
+    },
+
+    'sentinel.save': async (payload) => {
+      const p = payloadObject(payload)
+      const target = p.target
+      if (typeof target !== 'object' || target === null) {
+        fail('bad-request', 'sentinel.save：target 必须是对象', { issues: [] })
+      }
+      const record = target as SentinelTarget
+      if (typeof record.url !== 'string' || record.url.trim() === '' || !/^https?:\/\//.test(record.url)) {
+        fail('bad-request', 'sentinel.save：url 必须是 http(s) 页面地址', { issues: [] })
+      }
+      if (typeof record.question !== 'string' || record.question.trim() === '') {
+        fail('bad-request', 'sentinel.save：question 不能为空', { issues: [] })
+      }
+      if (typeof record.sessionId !== 'string' || record.sessionId.trim() === '') {
+        fail('bad-request', 'sentinel.save：缺少投递会话', { issues: [] })
+      }
+      const roster = await listTargets(sentinelHost(ctx))
+      const minted = globalThis.crypto.randomUUID?.() ?? `t${Date.now()}-${Math.random().toString(16).slice(2)}`
+      const id = typeof record.id === 'string' && record.id.trim() !== '' ? record.id : `sentinel-${minted.slice(0, 8)}`
+      const next: SentinelTarget = {
+        ...record,
+        id,
+        url: record.url.trim(),
+        question: record.question.trim(),
+        intervalMin: Math.max(1, Math.floor(Number.isFinite(record.intervalMin) ? record.intervalMin : 5)),
+        enabled: record.enabled ?? true,
+        ...(record.mode === 'visual' ? { mode: 'visual' as const } : {}),
+      }
+      const index = roster.findIndex(entry => entry.id === id)
+      if (index >= 0) roster[index] = next
+      else roster.push(next)
+      await saveTargets(sentinelHost(ctx), roster)
+      return { target: next }
+    },
+
+    'sentinel.remove': async (payload) => {
+      const id = payloadString(payload, 'id', 'sentinel.remove')
+      const roster = await listTargets(sentinelHost(ctx))
+      await saveTargets(sentinelHost(ctx), roster.filter(entry => entry.id !== id))
+      return { removed: id }
+    },
+
+    'sentinel.run': async () => {
+      // The panel's 立即检查 forces past the pacing gate; the alarm tick
+      // (chrome-sentinel-host) keeps per-target pacing.
+      const outcomes = await runAllSentinels(sentinelHost(ctx), { force: true })
+      return { outcomes }
+    },
+
+    // 微调数据导出：哨兵/游戏判定样本的 JSONL（离线 Mac 微调流程的输入）。
+    'sentinel.exportTraining': async () => {
+      const jsonl = await exportTrainingJsonl(sentinelHost(ctx))
+      return { jsonl }
+    },
+
+    // ---- 插件/Agent 市场（GitHub 仓库 marketplace/ 目录为源）----
+    // 面板拉 index（缓存优先+镜像兜底），安装走既有 plugin.write /
+    // agentPreset.write 作者面；版本与兼容性由 marketplace 模块比对。
+    'market.list': async () => {
+      return await marketView(sentinelHost(ctx), await extensionVersion())
+    },
+
+    'market.install': async (payload) => {
+      const id = payloadString(payload, 'id', 'market.install')
+      const version = await extensionVersion()
+      const view = await marketView(sentinelHost(ctx), version)
+      const item = view.items.find(candidate => candidate.id === id)
+      if (item === undefined) {
+        fail('not-found', `市场条目不存在：${id}`, { id })
+      }
+      const installer = METHODS['plugin.write']
+      const presetWriter = METHODS['agentPreset.write']
+      if (installer === undefined || presetWriter === undefined) {
+        fail('internal', '插件/预设作者面未就绪，无法安装市场条目', { id })
+      }
+      await installMarketItem(sentinelHost(ctx), item, {
+        installPlugin: async (documentPayload) => { await installer(documentPayload, ctx) },
+        installPreset: async (documentPayload) => { await presetWriter(documentPayload, ctx) },
+      }, version)
+      return { installed: id, version: item.version }
+    },
+
     // ---- 端侧 AI（chrome-ai-runtime 组合行的 ctx.aiLocal）----
     // 服务面板「本地 AI」卡的目录/设备档位/删除面。目录与探测是纯读；下载
     // 面随首个可下载模型批落地。行未激活时按未挂载拒绝（fail loud）。
@@ -3769,6 +3943,15 @@ export function apply(ctx: Context, _config: Config): void {
       const extra = payloadObject(payload)
       const reconcile = extra.reconcile === true
       return Promise.resolve(svc.catalog({ reconcile }))
+    },
+
+    // 设备自适应推荐：按 GPU 档位与安装状态回答该用/该装哪个决策模型
+    //（游戏 Agent 与服务面板的下载建议共用这一个答案源）。
+    'aiLocal.recommend': async () => {
+      const svc = aiLocalOf(ctx)
+      if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })
+      const { device, models } = await svc.catalog()
+      return recommendDecisionModel(device, models)
     },
 
     'aiLocal.probe': () => {
