@@ -383,6 +383,50 @@ function isSentinelCaptureRequest(message: unknown): message is SentinelCaptureR
     && typeof (message as { tabId?: unknown }).tabId === 'number'
 }
 
+/** Wire shape of `dsh-sentinel-reload` (offscreen → SW): reload the tab and
+    wait until its load settles (bounded), for reload-mode sentinel targets. */
+interface SentinelReloadRequest {
+  k: 'dsh-sentinel-reload'
+  tabId: number
+}
+
+function isSentinelReloadRequest(message: unknown): message is SentinelReloadRequest {
+  return typeof message === 'object' && message !== null
+    && (message as { k?: unknown }).k === 'dsh-sentinel-reload'
+    && typeof (message as { tabId?: unknown }).tabId === 'number'
+}
+
+/** Wait for one tab's next `status: complete` (bounded; resolves anyway). */
+function waitForTabComplete(tabId: number, timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    const done = (): void => {
+      if (settled) return
+      settled = true
+      chrome.tabs.onUpdated.removeListener(onUpdated)
+      clearTimeout(timer)
+      resolve()
+    }
+    const onUpdated = (updateTabId: number, changeInfo: { status?: string }): void => {
+      if (updateTabId === tabId && changeInfo.status === 'complete') done()
+    }
+    const timer = setTimeout(done, timeoutMs)
+    chrome.tabs.onUpdated.addListener(onUpdated)
+  })
+}
+
+/** Reload the target tab (tabs.reload — debugger-free) and wait for it. */
+async function handleSentinelReloadRequest(message: SentinelReloadRequest): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await chrome.tabs.reload(message.tabId)
+    await waitForTabComplete(message.tabId, 8000)
+    return { ok: true }
+  } catch (err: unknown) {
+    warn('哨兵刷新页面失败：', errText(err))
+    return { ok: false, error: errText(err) }
+  }
+}
+
 /** Capture the target tab for the sentinel's visual mode: activate it in
     its own window (captureVisibleTab reads the VISIBLE tab; no focus steal),
     then shoot at OCR-legible quality. */
@@ -459,6 +503,13 @@ chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) =
     // 哨兵视觉帧采集：captureVisibleTab（先激活目标标签页到其窗口前台），
     // 高画质供端侧 OCR 读数。
     void handleSentinelCaptureRequest(message).then((response) => {
+      sendResponse(response)
+    })
+    return true // asynchronous sendResponse
+  }
+  if (isSentinelReloadRequest(message)) {
+    // 哨兵 reload 模式：tabs.reload + 等待加载完成（不经 CDP）。
+    void handleSentinelReloadRequest(message).then((response) => {
       sendResponse(response)
     })
     return true // asynchronous sendResponse

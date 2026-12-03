@@ -26,11 +26,17 @@ export interface SentinelTarget {
   url: string
   /** The yes/no question the local model answers over the page state. */
   question: string
-  /** Check interval in minutes (chrome.alarms floor: 1). */
-  intervalMin: number
+  /** Check interval in seconds (floor 10; the tick paces each target at this cadence). */
+  intervalSec: number
   /** The session that receives escalations (its id). */
   sessionId: string
   enabled: boolean
+  /**
+   * Reload the page before extracting state: for pages that only change on a
+   * fresh load (server-rendered quotes, paginated boards). The check opens
+   * with `tabs.reload` and waits for the load to settle first.
+   */
+  reload?: boolean
   /**
    * The state extraction mode: `text` reads `document.body.innerText`
    * (default); `visual` screenshots the page and reads it with the local
@@ -103,6 +109,8 @@ export interface SentinelHost {
   decide(stateText: string, question: string): Promise<{ answerProb: number; escalateProb: number; latencyMs: number }>
   /** The escalation sink: deliver one evidence prompt to a session. */
   deliver(target: SentinelTarget, outcome: SentinelOutcome, evidence: string): Promise<void>
+  /** Reload the target tab and wait for its load to settle (reload targets). */
+  reloadTab(tabId: number): Promise<void>
 }
 
 /** Stored per-target runtime state (last hash, cooldown, pacing). */
@@ -110,19 +118,39 @@ interface TargetRuntime {
   lastHash?: string
   lastEscalatedAt?: number
   lastCheckedAt?: number
+  inFlight?: boolean
 }
 
 const runtimeByTarget = new Map<string, TargetRuntime>()
 
+/** The minimum check interval in seconds (sub-10s checks are noise). */
+export const MIN_INTERVAL_SEC = 10
+
 /**
- * Whether a target is due for a check (the tick's pacing gate): enabled and
- * not checked within its interval. The tick runs every minute; each target
- * checks at its own cadence.
+ * Normalize a stored target: the pre-0.8.5 rosters carried `intervalMin`
+ * (minutes); migrate it to `intervalSec` and fill the floor.
+ */
+export function normalizeTarget(raw: SentinelTarget & { intervalMin?: unknown }): SentinelTarget {
+  const legacyMinutes = typeof raw.intervalMin === 'number' && Number.isFinite(raw.intervalMin) ? raw.intervalMin : 5
+  const intervalSec = typeof raw.intervalSec === 'number' && Number.isFinite(raw.intervalSec)
+    ? Math.max(MIN_INTERVAL_SEC, Math.floor(raw.intervalSec))
+    : Math.max(MIN_INTERVAL_SEC, Math.floor(legacyMinutes * 60))
+  const migrated: SentinelTarget & { intervalMin?: unknown } = { ...raw, intervalSec }
+  delete migrated.intervalMin
+  return migrated
+}
+
+/**
+ * Whether a target is due for a check (the tick's pacing gate): enabled, not
+ * already mid-check, and not checked within its interval. Both tick lanes
+ * (the offscreen second-timer and the SW minute-alarm backup) run through
+ * this gate, so a target never double-runs.
  */
 export function isDue(target: SentinelTarget, now: number): boolean {
   if (!target.enabled) return false
   const runtime = runtimeByTarget.get(target.id)
-  const intervalMs = Math.max(1, Math.floor(target.intervalMin)) * 60_000
+  if (runtime?.inFlight === true) return false
+  const intervalMs = Math.max(MIN_INTERVAL_SEC, Math.floor(target.intervalSec)) * 1000
   return runtime?.lastCheckedAt === undefined || now - runtime.lastCheckedAt >= intervalMs
 }
 
@@ -145,7 +173,7 @@ export async function listTargets(host: Pick<SentinelHost, 'storageGet'>): Promi
   try {
     const stored = await host.storageGet([SENTINEL_TARGETS_KEY])
     const value = stored[SENTINEL_TARGETS_KEY]
-    if (Array.isArray(value)) return value as SentinelTarget[]
+    if (Array.isArray(value)) return value.map(normalizeTarget)
   } catch {
     // Absent roster starts empty.
   }
@@ -187,19 +215,37 @@ async function ensureTab(host: SentinelHost, url: string): Promise<{ tabId: numb
 
 /**
  * Run one check for a target: hash pre-filter → local decision → escalation
- * sink. Every failure is an outcome row, never a throw.
+ * sink. Every failure is an outcome row, never a throw. Reload targets
+ * (`reload: true`) refresh the page and wait for its load before extracting.
  * @param host - the wired faces.
  * @param target - the watch target.
  * @returns the outcome (also appended to history).
  */
 export async function runSentinelCheck(host: SentinelHost, target: SentinelTarget): Promise<SentinelOutcome> {
   const at = Date.now()
+  const runtime = runtimeByTarget.get(target.id) ?? {}
+  if (runtime.inFlight === true) {
+    return { targetId: target.id, at, status: 'quiet-decision', detail: '上一轮检查尚未结束，本轮跳过' }
+  }
+  runtime.inFlight = true
+  runtimeByTarget.set(target.id, runtime)
+  try {
+    return await runSentinelCheckInner(host, target, at)
+  } finally {
+    runtime.inFlight = false
+  }
+}
+
+async function runSentinelCheckInner(host: SentinelHost, target: SentinelTarget, at: number): Promise<SentinelOutcome> {
   markChecked(target, at)
   const runtime = runtimeByTarget.get(target.id) ?? {}
   const outcome = (partial: Omit<SentinelOutcome, 'targetId' | 'at'>): SentinelOutcome => ({ targetId: target.id, at, ...partial })
   try {
     const { tabId, close } = await ensureTab(host, target.url)
     try {
+      if (target.reload === true) {
+        await host.reloadTab(tabId)
+      }
       let stateText: string
       if (target.mode === 'visual') {
         if (host.visualState === undefined) {

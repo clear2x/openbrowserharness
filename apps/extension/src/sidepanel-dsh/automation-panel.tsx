@@ -57,7 +57,7 @@ interface SentinelTargetView {
   name?: string
   url: string
   question: string
-  intervalMin: number
+  intervalSec: number
   sessionId: string
   enabled: boolean
   mode?: 'text' | 'visual'
@@ -246,7 +246,8 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
   const [sentinelName, setSentinelName] = useState('')
   const [sentinelUrl, setSentinelUrl] = useState('')
   const [sentinelQuestion, setSentinelQuestion] = useState('')
-  const [sentinelInterval, setSentinelInterval] = useState('5')
+  const [sentinelInterval, setSentinelInterval] = useState('30')
+  const [sentinelReload, setSentinelReload] = useState(false)
   const [sentinelVisual, setSentinelVisual] = useState(false)
   const [sentinelBusy, setSentinelBusy] = useState(false)
 
@@ -349,9 +350,10 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
           ...(sentinelName.trim() === '' ? {} : { name: sentinelName.trim() }),
           url: sentinelUrl.trim(),
           question: sentinelQuestion.trim(),
-          intervalMin: Math.max(1, Math.floor(Number(sentinelInterval) || 5)),
+          intervalSec: Math.max(10, Math.floor(Number(sentinelInterval) || 30)),
           sessionId: targetSession,
           enabled: true,
+          reload: sentinelReload,
           ...(sentinelVisual ? { mode: 'visual' as const } : {}),
         },
       }, 30_000)
@@ -360,8 +362,9 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
         setSentinelUrl('')
         setSentinelQuestion('')
         setSentinelName('')
-        setSentinelInterval('5')
+        setSentinelInterval('30')
         setSentinelVisual(false)
+        setSentinelReload(false)
         await refreshSentinel()
       } else {
         setError(outcome.error?.message ?? shellT()('automation.sentinel.saveFailed'))
@@ -891,7 +894,7 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
                   <input
                     className="dshx-auto-input"
                     type="number"
-                    min={1}
+                    min={10}
                     value={sentinelInterval}
                     onChange={(event) => { setSentinelInterval(event.target.value) }}
                   />
@@ -900,6 +903,11 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
                   <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.visual')}</span>
                   <Switch checked={sentinelVisual} disabled={sentinelBusy} onCheckedChange={(next) => { setSentinelVisual(next) }} />
                 </label>
+                <label className="dshx-auto-field">
+                  <span className="dshx-auto-fieldlabel">{t('automation.sentinel.field.reload')}</span>
+                  <Switch checked={sentinelReload} disabled={sentinelBusy} onCheckedChange={(next) => { setSentinelReload(next) }} />
+                </label>
+                <div className="dshx-auto-planzone">{t('automation.sentinel.reloadNote')}</div>
                 <div className="dshx-auto-planzone">{t('automation.sentinel.visualNote')}</div>
                 <div className="dshx-auto-planzone">{t('automation.sentinel.targetNote')}</div>
               </div>
@@ -932,7 +940,7 @@ export function AutomationPanel({ onClose, sessionId, ensureSession }: Automatio
                                 </Badge>
                               </div>
                               <div className="dshx-sched-meta">
-                                {t('automation.sentinel.meta', { question: target.question, interval: String(target.intervalMin) })}
+                                {t('automation.sentinel.meta', { question: target.question, interval: String(target.intervalSec) })}
                               </div>
                               <div className="dshx-sched-rowops">
                                 <Button size="sm" variant="ghost" disabled={sentinelBusy} onClick={() => { void removeSentinel(target.id) }}>

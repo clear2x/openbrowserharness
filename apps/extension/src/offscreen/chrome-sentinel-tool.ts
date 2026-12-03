@@ -12,10 +12,10 @@ import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-browser'
 import { decideInWorker } from './ai-runtime/worker-bridge.ts'
-import { runSentinelCheck } from './watch-sentinel.ts'
+import { MIN_INTERVAL_SEC, runSentinelCheck } from './watch-sentinel.ts'
 import type { SentinelHost, SentinelOutcome } from './watch-sentinel.ts'
 import { storageGet, storageSet } from '../chrome/storage-client.ts'
-import { pageText, captureTab } from './page-access.ts'
+import { captureTab, pageText, reloadTab } from './page-access.ts'
 import { captureVisualFromDataUrl } from './visual-state.ts'
 
 /** Services the tool reads: the tool registry and the browser seam. */
@@ -59,6 +59,7 @@ function buildHost(ctx: Context): SentinelHost {
     storageSet,
     provider: () => ctx.browser.provider,
     pageText: async tabId => await pageText(tabId),
+    reloadTab: async tabId => await reloadTab(tabId),
     visualState: async tabId => await captureVisualFromDataUrl(await captureTab(tabId)),
     decide: async (stateText, question) => await decideInWorker(stateText, question) as {
       answerProb: number
@@ -130,7 +131,7 @@ function sentinelTargetForCheck(url: string, question: string): Parameters<typeo
     id: ['foreground', url].join(':'),
     url,
     question,
-    intervalMin: 1,
+    intervalSec: MIN_INTERVAL_SEC,
     sessionId: '',
     enabled: true,
   }

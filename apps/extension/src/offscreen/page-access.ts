@@ -72,3 +72,13 @@ export async function captureTab(tabId: number): Promise<string> {
   if (!reply.ok || reply.dataUrl === undefined) throw new Error(reply.error ?? '哨兵视觉帧采集失败')
   return reply.dataUrl
 }
+
+/**
+ * Reload one tab and wait for its load to settle (the sentinel's reload
+ * mode; tabs.reload runs SW-side — debugger-free).
+ * @param tabId - the target tab.
+ */
+export async function reloadTab(tabId: number): Promise<void> {
+  const reply = await request<{ ok: boolean; error?: string }>({ k: 'dsh-sentinel-reload', tabId })
+  if (!reply.ok) throw new Error(reply.error ?? '哨兵刷新页面失败')
+}

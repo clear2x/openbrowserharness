@@ -52,6 +52,7 @@ function fakeHost(options?: { text?: string; answerProb?: number; escalateProb?:
         closedTabIds.push(tabId)
       },
     }),
+    reloadTab: async () => {},
     pageText: async (tabId) => {
       pageTextCalls.push(tabId)
       return options?.text ?? '页面快照：价格 ¥299'
@@ -73,7 +74,7 @@ const TARGET: SentinelTarget = {
   name: '自选股',
   url: 'https://quote.example/stock/1',
   question: '有异动吗？',
-  intervalMin: 5,
+  intervalSec: 300,
   sessionId: 'session-main',
   enabled: true,
 }
@@ -94,9 +95,9 @@ describe('tick pacing', () => {
     expect(isDue(TARGET, now)).toBe(true)
     const env = fakeHost()
     await runSentinelCheck(env.host, TARGET)
-    // Immediately after a check the target is not due (interval 5 min).
+    // Immediately after a check the target is not due (interval 300 s).
     expect(isDue(TARGET, Date.now())).toBe(false)
-    expect(isDue(TARGET, now + 5 * 60_000 + 1)).toBe(true)
+    expect(isDue(TARGET, now + 301_000)).toBe(true)
   })
 })
 
@@ -204,5 +205,25 @@ describe('sessionSink', () => {
     const deliverIdle = sessionSink(ctx)
     await deliverIdle({ ...TARGET, sessionId: 'session-cold' }, { targetId: target.id, at: 0, status: 'escalated', detail: '' }, '冷会话证据')
     expect(followed).toEqual(['冷会话证据'])
+  })
+})
+
+describe('reload mode', () => {
+  it('reloads the tab before extracting when the target opts in', async () => {
+    resetSentinelRuntime()
+    const reloads: number[] = []
+    const env = fakeHost()
+    env.host.reloadTab = async (tabId) => { reloads.push(tabId) }
+    const target = { ...TARGET, reload: true }
+    const outcome = await runSentinelCheck(env.host, target)
+    expect(outcome.status).toBe('escalated')
+    expect(reloads).toEqual([42])
+  })
+
+  it('migrates a legacy intervalMin roster on read', async () => {
+    const env = fakeHost()
+    env.storage.set('dsh-sentinel-targets', [{ ...TARGET, intervalMin: 2, intervalSec: undefined }])
+    const targets = await listTargets(env.host)
+    expect(targets[0]?.intervalSec).toBe(120)
   })
 })

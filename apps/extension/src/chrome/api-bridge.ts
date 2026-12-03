@@ -161,7 +161,7 @@ import type { SentinelHost, SentinelTarget } from '../offscreen/watch-sentinel.t
 import { recommendDecisionModel } from '../offscreen/ai-runtime/recommend.ts'
 import { captureVisualFromDataUrl } from '../offscreen/visual-state.ts'
 import { exportTrainingJsonl } from '../offscreen/training-log.ts'
-import { pageText, captureTab } from '../offscreen/page-access.ts'
+import { captureTab, pageText, reloadTab } from '../offscreen/page-access.ts'
 import { marketView, installMarketItem } from './marketplace.ts'
 import {
   CAPABILITY_FALLBACKS,
@@ -445,6 +445,7 @@ function sentinelHost(ctx: Context): SentinelHost {
     storageSet,
     provider: () => ctx.browser.provider,
     pageText: async tabId => await pageText(tabId),
+    reloadTab: async tabId => await reloadTab(tabId),
     visualState: async tabId => await captureVisualFromDataUrl(await captureTab(tabId)),
     decide: async (stateText, question) => await decideInWorker(stateText, question) as {
       answerProb: number
@@ -3876,7 +3877,8 @@ export function apply(ctx: Context, _config: Config): void {
         id,
         url: record.url.trim(),
         question: record.question.trim(),
-        intervalMin: Math.max(1, Math.floor(Number.isFinite(record.intervalMin) ? record.intervalMin : 5)),
+        intervalSec: Math.max(10, Math.floor(Number.isFinite(record.intervalSec) ? record.intervalSec : 30)),
+        ...(record.reload === true ? { reload: true } : {}),
         enabled: record.enabled ?? true,
         ...(record.mode === 'visual' ? { mode: 'visual' as const } : {}),
       }
