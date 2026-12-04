@@ -13,19 +13,20 @@
  */
 import { cardsEn, cardsZh } from './cards.ts'
 import { composerEn, composerZh } from './composer.ts'
+import { gameLogEn, gameLogZh } from './game-log.ts'
 import { panelsEn, panelsZh } from './panels.ts'
 import { presetsEn, presetsZh } from './presets.ts'
 import { settingsEn, settingsZh } from './settings.ts'
 import { shellChromeEn, shellChromeZh } from './shell-chrome.ts'
 
 /** The zh surface dictionaries on their own, for the parity spec's disjointness check. */
-export { cardsZh, composerZh, panelsZh, presetsZh, settingsZh, shellChromeZh }
+export { cardsZh, composerZh, gameLogZh, panelsZh, presetsZh, settingsZh, shellChromeZh }
 
 /** The locale namespace every shell component translates through. */
 export const SHELL_NS = 'extension.shell'
 
 /** The shell's zh dictionary: the union of every surface's authoring text. */
-export const shellZh = { ...cardsZh, ...composerZh, ...panelsZh, ...presetsZh, ...settingsZh, ...shellChromeZh }
+export const shellZh = { ...cardsZh, ...composerZh, ...gameLogZh, ...panelsZh, ...presetsZh, ...settingsZh, ...shellChromeZh }
 
 /** Every key a shell component may translate. */
 export type ShellLocaleKey = keyof typeof shellZh
@@ -34,6 +35,7 @@ export type ShellLocaleKey = keyof typeof shellZh
 export const shellEn: Record<ShellLocaleKey, string> = {
   ...cardsEn,
   ...composerEn,
+  ...gameLogEn,
   ...panelsEn,
   ...presetsEn,
   ...settingsEn,

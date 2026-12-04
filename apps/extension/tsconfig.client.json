@@ -32,6 +32,7 @@
     "tests/capability-occupied.spec.ts",
     "tests/caps-css.spec.ts",
     "tests/composer-bar.spec.tsx",
+    "tests/game-log-dock.spec.tsx",
     "tests/interaction-cards.spec.tsx",
     "tests/presets-page.spec.tsx",
     "tests/shell-i18n.spec.tsx",

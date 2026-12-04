@@ -138,6 +138,15 @@ describe('published marketplace source', () => {
       }
     }
   })
+
+  it('ships the game preset as a goal-driven game_play handoff', () => {
+    // The prompt drives `game_play` through its goal parameter: a renamed tool
+    // or parameter would leave the preset handing off to nothing.
+    const preset = JSON.parse(readFileSync(resolve(REPO_MARKET, 'presets/game-player.json'), 'utf8')) as { agentPreset: string; systemPrompt: string }
+    expect(preset.agentPreset).toBe('game-player')
+    expect(preset.systemPrompt).toContain('game_play')
+    expect(preset.systemPrompt).toContain('goal')
+  })
 })
 
 describe('installMarketItem', () => {

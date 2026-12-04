@@ -6,8 +6,8 @@
  * @module @deepseek-ai/dsh-extension/tests/game-agent
  */
 import { describe, expect, it } from 'vitest'
-import { playGame } from '../src/offscreen/game-agent.ts'
-import type { GameHost, GameState } from '../src/offscreen/game-agent.ts'
+import { DEFAULT_GAME_INSTRUCTION, playGame } from '../src/offscreen/game-agent.ts'
+import type { GameHost, GameState, GameProgress } from '../src/offscreen/game-agent.ts'
 
 /** Scripted page: extraction results per round + click acks. */
 function fakeHost(options: {
@@ -21,13 +21,13 @@ function fakeHost(options: {
   closedTabIds: number[]
   clickedIndexes: number[]
   generatedPrompts: string[]
-  decideCalls: Array<{ stateText: string; options: Record<string, string> }>
+  decideCalls: Array<{ stateText: string; instruction: string; options: Record<string, string> }>
 } {
   const openedUrls: string[] = []
   const closedTabIds: number[] = []
   const clickedIndexes: number[] = []
   const generatedPrompts: string[] = []
-  const decideCalls: Array<{ stateText: string; options: Record<string, string> }> = []
+  const decideCalls: Array<{ stateText: string; instruction: string; options: Record<string, string> }> = []
   let extractionRound = 0
   const host: GameHost = {
     provider: () => ({
@@ -49,8 +49,8 @@ function fakeHost(options: {
       clickedIndexes.push(index)
     },
     recommend: async () => options.recommendation,
-    decideChoice: async (stateText, _instruction, opts) => {
-      decideCalls.push({ stateText, options: opts })
+    decideChoice: async (stateText, instruction, opts) => {
+      decideCalls.push({ stateText, instruction, options: opts })
       return options.decideChoice ?? { chosenKey: '1', chosenProb: 0.9, escalateProb: 0 }
     },
     generate: async (prompt) => {
@@ -146,5 +146,83 @@ describe('playGame', () => {
     expect(outcome.stopReason).toBe('no-actions')
     expect(env.openedUrls).toEqual(['https://game.example/end'])
     expect(env.closedTabIds).toEqual([7])
+  })
+
+  it('asks the decision under the goal the caller hands over', async () => {
+    const page = { text: '得分 3', actions: [BUTTON, { index: 1, tag: 'button', text: '跳跃' }] }
+    const env = fakeHost({
+      recommendation: { recommendedId: 'decision-laya-mm', reasonZh: '已就绪' },
+      extractions: Array.from({ length: 6 }, (_, index) => ({ ...page, text: `得分 ${String(index)}` })),
+      decideChoice: { chosenKey: '2', chosenProb: 0.8, escalateProb: 0.05 },
+      tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],
+    })
+    await playGame(env, undefined, 2, { goal: ' 为了让小鸟穿过管道缺口，下一步执行哪个动作？ ' })
+    // The goal is the question of every round, trimmed; without one the loop asks its default.
+    expect(env.decideCalls.map(call => call.instruction)).toEqual([
+      '为了让小鸟穿过管道缺口，下一步执行哪个动作？',
+      '为了让小鸟穿过管道缺口，下一步执行哪个动作？',
+    ])
+    await playGame(env, undefined, 1)
+    expect(env.decideCalls[2]?.instruction).toBe(DEFAULT_GAME_INSTRUCTION)
+  })
+
+  it('puts the goal in front of the generative engine', async () => {
+    const page = { text: '得分 0', actions: [BUTTON, { index: 1, tag: 'button', text: '转向' }] }
+    const env = fakeHost({
+      recommendation: { recommendedId: 'chat-qwen3-06b', reasonZh: '真 GPU' },
+      extractions: Array.from({ length: 4 }, (_, index) => ({ ...page, text: `得分 ${String(index)}` })),
+      generateAnswer: '1',
+      tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],
+    })
+    await playGame(env, undefined, 1, { goal: '为了吃到豆子，下一步执行哪个动作？' })
+    expect(env.generatedPrompts[0]).toContain('目标：为了吃到豆子，下一步执行哪个动作？')
+  })
+
+  it('streams the operation log: a start, one entry per played round, and the stop', async () => {
+    const page = { text: '得分 0', actions: [BUTTON, { index: 1, tag: 'button', text: '转向' }] }
+    const env = fakeHost({
+      recommendation: { recommendedId: 'chat-qwen3-06b', reasonZh: '真 GPU' },
+      extractions: Array.from({ length: 6 }, (_, index) => ({ ...page, text: `得分 ${String(index)}` })),
+      generateAnswer: '1',
+      tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],
+    })
+    const entries: GameProgress[] = []
+    const outcome = await playGame(env, undefined, 2, { goal: '拿高分', onProgress: (entry) => { entries.push(entry) } })
+    expect(entries.map(entry => entry.phase)).toEqual(['start', 'round', 'round', 'stop'])
+    expect(entries[0]).toEqual({ phase: 'start', goal: '拿高分', maxRounds: 2 })
+    const streamed = entries[1]
+    expect(streamed?.phase === 'round' && streamed.round).toMatchObject({ round: 1, actionText: '得分', engine: 'chat' })
+    expect(entries.at(-1)).toEqual({ phase: 'stop', stopReason: 'rounds-exhausted', roundCount: outcome.rounds.length })
+  })
+
+  it('stops between rounds once the caller aborts', async () => {
+    const page = { text: '得分 0', actions: [BUTTON] }
+    const env = fakeHost({
+      recommendation: { recommendedId: 'decision-laya-mm', reasonZh: '已就绪' },
+      extractions: Array.from({ length: 6 }, (_, index) => ({ ...page, text: `得分 ${String(index)}` })),
+      tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],
+    })
+    const controller = new AbortController()
+    const outcome = await playGame(env, undefined, 5, {
+      signal: controller.signal,
+      onProgress: (entry) => { if (entry.phase === 'round') controller.abort() },
+    })
+    expect(outcome.stopReason).toBe('aborted')
+    expect(outcome.rounds.length).toBe(1)
+    expect(env.clickedIndexes.length).toBe(1)
+  })
+
+  it('records the state the decision read on a canvas-only page', async () => {
+    const page = { text: '', actions: [{ index: 0, tag: 'canvas', text: '' }] }
+    const env = fakeHost({
+      recommendation: { recommendedId: 'decision-laya-mm', reasonZh: '已就绪' },
+      extractions: Array.from({ length: 4 }, () => page),
+      tabs: [{ tabId: 7, url: 'https://game.example/', active: true }],
+    })
+    env.visualState = async () => ({ ocrLines: ['得分 12'], text: '得分 12 小鸟高度中' })
+    const outcome = await playGame(env, undefined, 1)
+    expect(env.decideCalls[0]?.stateText).toBe('得分 12 小鸟高度中')
+    expect(outcome.rounds[0]?.stateSummary).toBe('得分 12 小鸟高度中')
+    expect(outcome.rounds[0]?.actionText).toBe('[canvas]')
   })
 })

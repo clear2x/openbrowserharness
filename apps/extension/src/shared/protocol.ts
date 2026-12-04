@@ -172,6 +172,60 @@ export function isInteractionAlertRequest(m: unknown): m is InteractionAlertRequ
   )
 }
 
+// ── Game log channel: Offscreen (game_play tool) → SidePanel ──
+//
+// 工具框架没有进度通道，游戏 Agent 的实时操作日志由引擎折叠成一份快照，随
+// 每轮完成经本通道广播；侧栏的对局日志 dock 被动监听，其它上下文忽略。
+// 轮次行与停止原因是引擎循环自己的类型（offscreen/game-agent.ts 复用这里的
+// 定义），客户端程序不引入引擎依赖图。
+
+export const GAME_LOG_CHANNEL = 'dsh-game-log'
+
+/** One played round's record. */
+export interface GameRound {
+  round: number
+  /** The state text the decision read (the OCR/caption text on a canvas-only page). */
+  stateSummary: string
+  actionText: string
+  engine: 'chat' | 'decision'
+  confidence?: number
+  afterText: string
+}
+
+/** Why a game run ended. */
+export type GameStopReason =
+  | 'rounds-exhausted'
+  | 'no-actions'
+  | 'stuck'
+  | 'low-confidence'
+  | 'model-missing'
+  | 'error'
+  | 'aborted'
+
+/** The latest `game_play` run, replaced whole on every progress entry. */
+export interface GameLogSnapshot {
+  runId: string
+  /** The session that launched the run; absent when the call carried no agent. */
+  sessionId?: string
+  /** The decision question every round asked. */
+  goal: string
+  maxRounds: number
+  startedAt: number
+  /** The completed rounds, in play order. */
+  rounds: GameRound[]
+  running: boolean
+  stopReason?: GameStopReason
+}
+
+export interface GameLogMessage {
+  channel: typeof GAME_LOG_CHANNEL
+  snapshot: GameLogSnapshot
+}
+
+export function isGameLogMessage(m: unknown): m is GameLogMessage {
+  return typeof m === 'object' && m !== null && (m as { channel?: string }).channel === GAME_LOG_CHANNEL
+}
+
 // ── Agent control channel (UI → Background SW: offscreen lifecycle) ──
 
 export const AGENT_CHANNEL = 'dsh-agent'

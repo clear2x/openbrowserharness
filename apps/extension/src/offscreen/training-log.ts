@@ -58,18 +58,25 @@ export async function recordTrainingSample(storage: TrainingStorage, sample: Tra
   await storage.storageSet({ [TRAINING_KEY]: samples.slice(0, TRAINING_CAP) })
 }
 
-/** Append the game outcome's rounds as one sample per played round. */
+/**
+ * Append the game outcome's rounds as one sample per played round.
+ * @param storage - the storage face.
+ * @param url - the game page the rounds were played on.
+ * @param rounds - the played rounds.
+ * @param question - the decision question every round asked the model.
+ */
 export async function recordGameTraining(
   storage: TrainingStorage,
   url: string,
   rounds: Array<{ stateSummary: string; actionText: string; engine: string; confidence?: number }>,
+  question: string,
 ): Promise<void> {
   for (const round of rounds) {
     const sample: TrainingSample = {
       ts: Date.now(),
       kind: 'game',
       url,
-      question: `网页游戏下一步执行哪个动作？候选：${round.actionText}`,
+      question: `${question}候选：${round.actionText}`,
       stateText: round.stateSummary,
       chosenKey: round.actionText,
       status: `played:${round.engine}`,

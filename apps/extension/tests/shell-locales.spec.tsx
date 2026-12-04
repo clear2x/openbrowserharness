@@ -30,6 +30,7 @@ import { capabilityLabel, capabilityLabelKey } from '../src/sidepanel-dsh/locale
 import {
   cardsZh,
   composerZh,
+  gameLogZh,
   panelsZh,
   presetsZh,
   settingsZh,
@@ -120,7 +121,7 @@ describe('shell dictionaries', () => {
 
   it('owns disjoint keys across the surface files', () => {
     const surfaces: ReadonlyArray<readonly string[]> = [
-      Object.keys(cardsZh), Object.keys(composerZh), Object.keys(panelsZh), Object.keys(presetsZh),
+      Object.keys(cardsZh), Object.keys(composerZh), Object.keys(gameLogZh), Object.keys(panelsZh), Object.keys(presetsZh),
       Object.keys(settingsZh), Object.keys(shellChromeZh),
     ]
     const seen = new Set<string>()

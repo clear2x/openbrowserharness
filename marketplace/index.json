@@ -16,6 +16,14 @@
       "descriptionZh": "交互式开通盯盘：问清页面与关注的技术指标后自动挂本地 AI 哨兵（text/visual 双模式），异动证据自动回传会话并给出决策建议（利多/利空/中性+依据）；不构成投资建议。",
       "version": "1.1.0",
       "file": "presets/stock-sentinel.json"
+    },
+    {
+      "id": "preset-game-player",
+      "kind": "preset",
+      "name": "游戏模式预设",
+      "descriptionZh": "看懂当前游戏页面后把操作交给本地决策模型：分段交接（每段 10–15 轮）并逐段复盘，操作日志实时显示在对话框；卡住时改写目标问句或说明能力边界。需在「本地 AI」安装决策模型。",
+      "version": "1.0.0",
+      "file": "presets/game-player.json"
     }
   ]
 }

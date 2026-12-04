@@ -2,10 +2,13 @@
  * The game agent: a bounded perception→decision→actuation loop over a web
  * game page. Each round extracts the page state and the clickable candidate
  * actions, picks one with the best available local engine (the generative
- * model on a real GPU, the Laya choice head everywhere else), clicks it via
- * the browser seam, and reads the page back. A low-confidence choice or a
- * missing engine surfaces the download recommendation / hands the state back
- * to the calling model — the escalation is data, not a hidden retry.
+ * model on a real GPU, the Laya choice head everywhere else) under the
+ * question the caller hands over as the game's goal, clicks it via the
+ * browser seam, and reads the page back. Each completed round is reported as
+ * it plays (`onProgress`), so a UI can stream the operation log. A
+ * low-confidence choice or a missing engine surfaces the download
+ * recommendation / hands the state back to the calling model — the
+ * escalation is data, not a hidden retry.
  *
  * @module chrome-game-agent
  */
@@ -15,6 +18,9 @@ import type { ModelRecommendation } from './ai-runtime/recommend.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { captureVisualFromDataUrl } from './visual-state.ts'
 import { captureTab, extractPage, clickElement, clickCanvasCenter } from './page-access.ts'
+import type { GameRound, GameStopReason } from '../shared/protocol.ts'
+
+export type { GameRound, GameStopReason }
 
 /** One candidate action collected from the page. */
 export interface GameAction {
@@ -29,22 +35,15 @@ export interface GameState {
   actions: GameAction[]
 }
 
-/** One played round's record. */
-export interface GameRound {
-  round: number
-  stateSummary: string
-  actionText: string
-  engine: 'chat' | 'decision'
-  confidence?: number
-  afterText: string
-}
+/** The question every round asks when the caller hands over no goal. */
+export const DEFAULT_GAME_INSTRUCTION = '网页游戏下一步执行哪个动作？'
 
 /** The bounded loop's outcome. */
 export interface GameOutcome {
   ok: boolean
   rounds: GameRound[]
   /** Why the loop stopped. */
-  stopReason: 'rounds-exhausted' | 'no-actions' | 'stuck' | 'low-confidence' | 'model-missing' | 'error'
+  stopReason: GameStopReason
   engineUsed?: 'chat' | 'decision'
   recommendation?: ModelRecommendation
   finalState?: string
@@ -83,22 +82,32 @@ async function extractState(host: GameHost, tabId: number): Promise<GameState> {
   return await host.extract(tabId)
 }
 
-/** Decide the next action with the recommended engine. */
+/**
+ * Decide the next action with the recommended engine.
+ * @param host - the wired faces.
+ * @param recommendation - the device recommendation (which engine decides).
+ * @param state - the extracted state the decision reads.
+ * @param goal - the caller's decision question for this game ('' for the default).
+ * @returns the chosen candidate, or why no action was chosen.
+ */
 async function decideAction(
   host: GameHost,
   recommendation: ModelRecommendation,
   state: GameState,
+  goal: string,
 ): Promise<{ action: GameAction; engine: 'chat' | 'decision'; confidence?: number } | { action: undefined; reason: string }> {
   const optionTexts = state.actions.map(action => action.text === '' ? `[${action.tag}]` : action.text)
   const options: Record<string, string> = {}
   state.actions.forEach((_, index) => {
     options[String(index + 1)] = optionTexts[index] ?? `候选 ${String(index + 1)}`
   })
-  const instruction = '网页游戏下一步执行哪个动作？'
+  const instruction = goal === '' ? DEFAULT_GAME_INSTRUCTION : goal
   const engineId = recommendation.recommendedId
   if (engineId === 'chat-qwen3-06b') {
     const prompt = [
-      '你在玩一个网页游戏。根据当前状态选择下一步动作。',
+      goal === ''
+        ? '你在玩一个网页游戏。根据当前状态选择下一步动作。'
+        : `你在玩一个网页游戏。根据当前状态和下面的目标选择下一步动作。\n目标：${goal}`,
       `当前状态：${state.text}`,
       `可选动作：${optionTexts.map((text, index) => `${String(index + 1)}) ${text}`).join('；')}`,
       '只回复动作编号数字。',
@@ -123,15 +132,65 @@ async function decideAction(
   return { action: undefined, reason: '没有可用的本地决策引擎' }
 }
 
+/** One live entry of a running loop — the operation log a UI streams while the loop plays. */
+export type GameProgress =
+  | { phase: 'start'; goal: string; maxRounds: number }
+  | { phase: 'round'; round: GameRound }
+  | { phase: 'stop'; stopReason: GameOutcome['stopReason']; roundCount: number }
+
+/** What a caller adds to a run beyond its bounds. */
+export interface PlayOptions {
+  /**
+   * The decision question every round asks the engine — the calling model's
+   * reading of the game. The default question when absent or blank.
+   */
+  goal?: string
+  /** Cancellation observed between rounds; a run aborted mid-loop stops with `aborted`. */
+  signal?: AbortSignal
+  /** Receives the live operation log: one `start`, one entry per completed round, one `stop`. */
+  onProgress?: (entry: GameProgress) => void
+}
+
 /**
  * Play a web game for up to `maxRounds` rounds.
  * @param host - the wired faces.
  * @param url - the game page URL (the active tab when absent).
  * @param maxRounds - the loop bound (default 10, hard-capped at 30).
+ * @param options - the goal, the cancellation signal, and the progress listener.
  * @returns the outcome with the round log; `stopReason` names why it ended.
  */
-export async function playGame(host: GameHost, url: string | undefined, maxRounds: number): Promise<GameOutcome> {
+export async function playGame(
+  host: GameHost,
+  url: string | undefined,
+  maxRounds: number,
+  options: PlayOptions = {},
+): Promise<GameOutcome> {
   const roundsCap = Math.max(1, Math.min(30, Math.floor(maxRounds) || 10))
+  const goal = options.goal?.trim() ?? ''
+  const { onProgress } = options
+  onProgress?.({
+    phase: 'start',
+    goal: goal === '' ? DEFAULT_GAME_INSTRUCTION : goal,
+    maxRounds: roundsCap,
+  })
+  const outcome = await runRounds(host, url, roundsCap, goal, options.signal, onProgress)
+  onProgress?.({
+    phase: 'stop',
+    stopReason: outcome.stopReason,
+    roundCount: outcome.rounds.length,
+  })
+  return outcome
+}
+
+/** The loop proper: every return path ends the run, and the caller reports the stop. */
+async function runRounds(
+  host: GameHost,
+  url: string | undefined,
+  roundsCap: number,
+  goal: string,
+  signal: AbortSignal | undefined,
+  onProgress: ((entry: GameProgress) => void) | undefined,
+): Promise<GameOutcome> {
   try {
     const recommendation = await host.recommend()
     if (recommendation.recommendedId === undefined) {
@@ -167,6 +226,16 @@ export async function playGame(host: GameHost, url: string | undefined, maxRound
       let stuckCount = 0
       let lastAfter = ''
       for (let round = 1; round <= roundsCap; round += 1) {
+        if (signal?.aborted) {
+          return {
+            ok: true,
+            rounds,
+            stopReason: 'aborted',
+            ...(engineUsed === undefined ? {} : { engineUsed }),
+            recommendation,
+            ...(lastAfter === '' ? {} : { finalState: lastAfter }),
+          }
+        }
         const state = await extractState(host, tabId)
         if (state.actions.length === 0) {
           return {
@@ -187,7 +256,7 @@ export async function playGame(host: GameHost, url: string | undefined, maxRound
           const visual = await host.visualState(tabId)
           if (visual.text.trim() !== '') stateText = visual.text
         }
-        const decision = await decideAction(host, recommendation, { ...state, text: stateText })
+        const decision = await decideAction(host, recommendation, { ...state, text: stateText }, goal)
         if (decision.action === undefined) {
           if (decision.reason.includes('弃权') || decision.reason.includes('无法解析')) {
             return {
@@ -206,14 +275,16 @@ export async function playGame(host: GameHost, url: string | undefined, maxRound
         await host.click(tabId, decision.action.index, decision.action.tag === 'canvas')
         await new Promise(resolve => setTimeout(resolve, 900))
         const after = await extractState(host, tabId)
-        rounds.push({
+        const played: GameRound = {
           round,
-          stateSummary: state.text.slice(0, 160),
+          stateSummary: stateText.slice(0, 160),
           actionText: decision.action.text === '' ? `[${decision.action.tag}]` : decision.action.text,
           engine: decision.engine,
           ...(decision.confidence === undefined ? {} : { confidence: decision.confidence }),
           afterText: after.text.slice(0, 160),
-        })
+        }
+        rounds.push(played)
+        onProgress?.({ phase: 'round', round: played })
         // Stuck detection: the page text did not move for three rounds.
         if (after.text === lastAfter) stuckCount += 1
         else stuckCount = 0

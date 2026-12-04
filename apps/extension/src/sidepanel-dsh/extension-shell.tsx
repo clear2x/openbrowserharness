@@ -133,6 +133,7 @@ import { CREDENTIALS_CARD_CSS } from './credentials-card.tsx'
 import { ACCOUNT_CARD_CSS } from './account-card.tsx'
 import { AI_LOCAL_CARD_CSS } from './ai-local-card.tsx'
 import { SCHEDULE_CARD_CSS, AutomationPanel } from './automation-panel.tsx'
+import { GAME_LOG_DOCK_CSS, GameLogDock } from './game-log-dock.tsx'
 import { NEW_SESSION_ID, TrajectoryHost } from './trajectory-host.tsx'
 import { installShellLocale, shellT, useShellT } from './locales/index.ts'
 import type { ShellLocaleKey } from './locales/index.ts'
@@ -3438,7 +3439,7 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
     <div className={`dshx-root${fullMode ? ' is-full' : ''}`}>
       <style>{[
         SHELL_CSS, POPOVER_CSS, COMPOSER_CSS, ATTACHMENT_CSS, MARKDOWN_CSS,
-        INTERACTION_CARDS_CSS, USER_PLUGIN_PANEL_CSS, MCP_PANEL_CSS, SCHEDULE_CARD_CSS,
+        INTERACTION_CARDS_CSS, USER_PLUGIN_PANEL_CSS, MCP_PANEL_CSS, SCHEDULE_CARD_CSS, GAME_LOG_DOCK_CSS,
         CREDENTIALS_CARD_CSS, ACCOUNT_CARD_CSS, AI_LOCAL_CARD_CSS,
         // The boot style sheet's contenteditable-composer rule reads this
         // property; writing it here keeps the placeholder in the active locale.
@@ -3648,6 +3649,9 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
           ComposerBar toolbar below a hairline divider. Send semantics:
           Cmd/Ctrl+Enter sends, bare Enter is a newline, Esc interrupts while
           the turn runs. */}
+        {!heroPhase && (
+          <GameLogDock sessionId={sessionId === NEW_SESSION_ID ? undefined : sessionId} />
+        )}
         {!heroPhase && composerElement}
       </div>
       {/* Root overlay seats (dsh-client-ui-context-menu's menu root, the

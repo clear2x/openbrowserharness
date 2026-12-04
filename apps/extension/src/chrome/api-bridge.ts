@@ -160,6 +160,7 @@ import { listTargets, saveTargets, listHistory, runAllSentinels, sessionSink } f
 import type { SentinelHost, SentinelTarget } from '../offscreen/watch-sentinel.ts'
 import { recommendDecisionModel } from '../offscreen/ai-runtime/recommend.ts'
 import { captureVisualFromDataUrl } from '../offscreen/visual-state.ts'
+import { currentGameLog } from '../offscreen/game-log.ts'
 import { exportTrainingJsonl } from '../offscreen/training-log.ts'
 import { captureTab, pageText, reloadTab } from '../offscreen/page-access.ts'
 import { marketView, installMarketItem } from './marketplace.ts'
@@ -3908,6 +3909,9 @@ export function apply(ctx: Context, _config: Config): void {
       const jsonl = await exportTrainingJsonl(sentinelHost(ctx))
       return { jsonl }
     },
+
+    // 游戏对局日志的最新快照：侧栏的对局日志 dock 挂载时用它补齐进行中的对局。
+    'game.log': () => Promise.resolve({ log: currentGameLog() ?? null }),
 
     // ---- 插件/Agent 市场（GitHub 仓库 marketplace/ 目录为源）----
     // 面板拉 index（缓存优先+镜像兜底），安装走既有 plugin.write /
