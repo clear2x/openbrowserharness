@@ -163,7 +163,7 @@ import { captureVisualFromDataUrl } from '../offscreen/visual-state.ts'
 import { currentGameLog } from '../offscreen/game-log.ts'
 import { exportTrainingJsonl } from '../offscreen/training-log.ts'
 import { captureTab, pageText, reloadTab } from '../offscreen/page-access.ts'
-import { marketView, installMarketItem } from './marketplace.ts'
+import { marketView, installMarketItem, readMarketSource, writeMarketSource } from './marketplace.ts'
 import {
   CAPABILITY_FALLBACKS,
   isCapabilityKey,
@@ -3913,11 +3913,25 @@ export function apply(ctx: Context, _config: Config): void {
     // 游戏对局日志的最新快照：侧栏的对局日志 dock 挂载时用它补齐进行中的对局。
     'game.log': () => Promise.resolve({ log: currentGameLog() ?? null }),
 
-    // ---- 插件/Agent 市场（GitHub 仓库 marketplace/ 目录为源）----
-    // 面板拉 index（缓存优先+镜像兜底），安装走既有 plugin.write /
-    // agentPreset.write 作者面；版本与兼容性由 marketplace 模块比对。
+    // ---- 插件/Agent 市场（数据目录：源由用户填写，只搬预设与下载链接）----
+    // 面板拉 index（缓存优先），安装走 agentPreset.write 作者面；可执行内容
+    // 不经过市场——未知类型 fail closed，见 marketplace.ts。
     'market.list': async () => {
       return await marketView(sentinelHost(ctx), await extensionVersion())
+    },
+
+    // 当前市场源（未配置为 null），以及用户填写/清除。
+    'market.source': async () => {
+      const source = await readMarketSource(sentinelHost(ctx))
+      return { source: source?.baseUrl ?? null }
+    },
+
+    'market.setSource': async (payload) => {
+      const extra = payloadObject(payload)
+      const raw = extra.baseUrl
+      if (raw !== null && typeof raw !== 'string') fail('bad-request', 'baseUrl 必须是字符串或 null', { field: 'baseUrl' })
+      const saved = await writeMarketSource(sentinelHost(ctx), raw)
+      return { source: saved?.baseUrl ?? null }
     },
 
     'market.install': async (payload) => {
@@ -3928,13 +3942,11 @@ export function apply(ctx: Context, _config: Config): void {
       if (item === undefined) {
         fail('not-found', `市场条目不存在：${id}`, { id })
       }
-      const installer = METHODS['plugin.write']
       const presetWriter = METHODS['agentPreset.write']
-      if (installer === undefined || presetWriter === undefined) {
-        fail('internal', '插件/预设作者面未就绪，无法安装市场条目', { id })
+      if (presetWriter === undefined) {
+        fail('internal', '预设作者面未就绪，无法安装市场条目', { id })
       }
       await installMarketItem(sentinelHost(ctx), item, {
-        installPlugin: async (documentPayload) => { await installer(documentPayload, ctx) },
         installPreset: async (documentPayload) => { await presetWriter(documentPayload, ctx) },
       }, version)
       return { installed: id, version: item.version }

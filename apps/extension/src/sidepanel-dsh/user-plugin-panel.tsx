@@ -179,12 +179,16 @@ export function UserPluginPanel({
   /** Import in flight; the file input is the hidden sibling of the 导入 button. */
   const [importBusy, setImportBusy] = useState(false)
   const importInputRef = useRef<HTMLInputElement>(null)
-  /** 市场 section: the GitHub-sourced roster of plugins/presets/downloads. */
+  /** 市场 section: the user-configured data catalog (presets + download links). */
   const [marketOpen, setMarketOpen] = useState(false)
   const [marketItems, setMarketItems] = useState<MarketItemView[] | null>(null)
   const [marketBusyId, setMarketBusyId] = useState<string | null>(null)
+  /** The configured source: null when none is set, undefined before the first read. */
+  const [marketSource, setMarketSource] = useState<string | null | undefined>(undefined)
+  const [marketSourceDraft, setMarketSourceDraft] = useState('')
+  const [marketSourceBusy, setMarketSourceBusy] = useState(false)
 
-  /** Fetch (cache-first) the market view; both origins fail → the error row. */
+  /** Fetch (cache-first) the market view; an unconfigured source keeps the form. */
   const loadMarket = useCallback(async (): Promise<void> => {
     const result = await callRpc('market.list', {})
     if (result.ok) {
@@ -194,6 +198,41 @@ export function UserPluginPanel({
       setError(result.error?.message ?? shellT()('plugins.marketLoadFailed'))
     }
   }, [callRpc])
+
+  /** Read the configured source, then fetch the catalog when there is one. */
+  const openMarket = useCallback(async (): Promise<void> => {
+    const result = await callRpc('market.source', {})
+    if (!result.ok) {
+      setError(result.error?.message ?? shellT()('plugins.marketLoadFailed'))
+      return
+    }
+    const value = result.value as { source?: unknown }
+    const source = typeof value.source === 'string' ? value.source : null
+    setMarketSource(source)
+    setMarketSourceDraft(source ?? '')
+    if (source !== null) await loadMarket()
+  }, [callRpc, loadMarket])
+
+  /** Save or clear the source; a saved source immediately loads its catalog. */
+  const saveMarketSource = (): void => {
+    setMarketSourceBusy(true)
+    setError(null)
+    void callRpc('market.setSource', { baseUrl: marketSourceDraft }).then((result) => {
+      setMarketSourceBusy(false)
+      if (!result.ok) {
+        setError(result.error?.message ?? shellT()('plugins.marketSourceFailed'))
+        return
+      }
+      const value = result.value as { source?: unknown }
+      const source = typeof value.source === 'string' ? value.source : null
+      setMarketSource(source)
+      setMarketSourceDraft(source ?? '')
+      setMarketItems(null)
+      if (source === null) return
+      setHint(shellT()('plugins.marketSourceSaved'))
+      void loadMarket()
+    })
+  }
 
   /** Install/update one item (download items just open their URL). */
   const installMarket = (item: MarketItemView): void => {
@@ -536,7 +575,7 @@ export function UserPluginPanel({
                 <button type="button" className="dshx-up-portbtn" title={t('plugins.aiGenerateTitle')} onClick={() => { setAiOpen(true); setHint(null) }}>
                   {t('plugins.aiGenerate')}
                 </button>
-                <button type="button" className="dshx-up-portbtn" title={t('plugins.marketTitle')} onClick={() => { setMarketOpen(open => !open); if (!marketOpen && marketItems === null) void loadMarket() }}>
+                <button type="button" className="dshx-up-portbtn" title={t('plugins.marketTitle')} onClick={() => { setMarketOpen(open => !open); if (!marketOpen && marketSource === undefined) void openMarket() }}>
                   {t('plugins.market')}
                 </button>
                 <button type="button" className="dshx-up-portbtn" title={t('plugins.exportTitle')} onClick={exportRoster}>
@@ -654,48 +693,78 @@ export function UserPluginPanel({
                 <div className="dshx-up-sechead">
                   <span className="dshx-up-sectitle">{t('plugins.marketSectionTitle')}</span>
                   <div className="dshx-up-secops">
-                    <button type="button" className="dshx-up-portbtn" disabled={marketBusyId !== null} onClick={() => { void loadMarket() }}>
-                      {t('plugins.marketRefresh')}
-                    </button>
+                    {marketSource !== null && marketSource !== undefined && (
+                      <>
+                        <button type="button" className="dshx-up-portbtn" disabled={marketBusyId !== null} onClick={() => { void loadMarket() }}>
+                          {t('plugins.marketRefresh')}
+                        </button>
+                        <button type="button" className="dshx-up-portbtn" disabled={marketBusyId !== null} onClick={() => { setMarketSource(null); setMarketItems(null) }}>
+                          {t('plugins.marketSourceChange')}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
-                {marketItems === null
+                {marketSource === undefined
                   ? <div className="dshx-up-desc">{t('plugins.marketLoading')}</div>
-                  : marketItems.length === 0
-                    ? <div className="dshx-up-desc">{t('plugins.marketEmpty')}</div>
-                    : (
-                      <ul className="dshx-up-list">
-                        {marketItems.map((item) => {
-                          const busy = marketBusyId === item.id
-                          return (
-                            <li key={item.id} className="dshx-up-item">
-                              <div className="dshx-up-itemhead">
-                                <span className="dshx-up-name" title={item.id}>{item.name}</span>
-                                <div className="dshx-up-itemactions">
-                                  {!item.compatible && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketIncompatible')}</Badge>}
-                                  {item.installedVersion !== undefined && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketInstalledVersion', { version: item.installedVersion })}</Badge>}
-                                  <Button
-                                    size="sm"
-                                    variant={item.updateAvailable ? 'primary' : 'ghost'}
-                                    disabled={busy || !item.compatible || (item.kind !== 'download' && item.installedVersion !== undefined && !item.updateAvailable)}
-                                    onClick={() => { installMarket(item) }}
-                                  >
-                                    {item.kind === 'download'
-                                      ? t('plugins.marketDownload')
-                                      : item.installedVersion === undefined
-                                        ? t('plugins.marketInstall')
-                                        : item.updateAvailable ? t('plugins.marketUpdate') : t('plugins.marketUpToDate')}
-                                  </Button>
-                                </div>
-                              </div>
-                              <div className="dshx-up-itemtitle">{t('plugins.marketVersion', { version: item.version })} · {item.kind === 'preset' ? t('plugins.marketKindPreset') : item.kind === 'plugin' ? t('plugins.marketKindPlugin') : t('plugins.marketKindDownload')}</div>
-                              <div className="dshx-up-desc">{item.descriptionZh}</div>
-                            </li>
-                          )
-                        })}
-                      </ul>
-                    )}
-                <div className="dshx-up-desc">{t('plugins.marketSourceNote')}</div>
+                  : marketSource === null
+                    ? (
+                      <form className="dshx-up-genform" onSubmit={(event) => { event.preventDefault(); saveMarketSource() }}>
+                        <label className="dshx-up-itemtitle" htmlFor="dshx-market-source">{t('plugins.marketSourceLabel')}</label>
+                        <input
+                          id="dshx-market-source"
+                          className="dshx-up-sourceinput"
+                          type="url"
+                          spellCheck={false}
+                          value={marketSourceDraft}
+                          placeholder={t('plugins.marketSourcePlaceholder')}
+                          onChange={(event) => { setMarketSourceDraft(event.target.value) }}
+                        />
+                        <div className="dshx-up-desc">{t('plugins.marketSourceHint')}</div>
+                        <div className="dshx-up-genactions">
+                          <button type="submit" className="dshx-up-portbtn" disabled={marketSourceBusy || marketSourceDraft.trim() === ''}>
+                            {marketSourceBusy ? t('plugins.marketSourceSaving') : t('plugins.marketSourceSave')}
+                          </button>
+                        </div>
+                      </form>
+                    )
+                    : marketItems === null
+                      ? <div className="dshx-up-desc">{t('plugins.marketLoading')}</div>
+                      : marketItems.length === 0
+                        ? <div className="dshx-up-desc">{t('plugins.marketEmpty')}</div>
+                        : (
+                          <ul className="dshx-up-list">
+                            {marketItems.map((item) => {
+                              const busy = marketBusyId === item.id
+                              return (
+                                <li key={item.id} className="dshx-up-item">
+                                  <div className="dshx-up-itemhead">
+                                    <span className="dshx-up-name" title={item.id}>{item.name}</span>
+                                    <div className="dshx-up-itemactions">
+                                      {!item.compatible && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketIncompatible')}</Badge>}
+                                      {item.installedVersion !== undefined && <Badge variant="soft" size="sm" className="dshx-up-event">{t('plugins.marketInstalledVersion', { version: item.installedVersion })}</Badge>}
+                                      <Button
+                                        size="sm"
+                                        variant={item.updateAvailable ? 'primary' : 'ghost'}
+                                        disabled={busy || !item.compatible || (item.kind !== 'download' && item.installedVersion !== undefined && !item.updateAvailable)}
+                                        onClick={() => { installMarket(item) }}
+                                      >
+                                        {item.kind === 'download'
+                                          ? t('plugins.marketDownload')
+                                          : item.installedVersion === undefined
+                                            ? t('plugins.marketInstall')
+                                            : item.updateAvailable ? t('plugins.marketUpdate') : t('plugins.marketUpToDate')}
+                                      </Button>
+                                    </div>
+                                  </div>
+                                  <div className="dshx-up-itemtitle">{t('plugins.marketVersion', { version: item.version })} · {item.kind === 'preset' ? t('plugins.marketKindPreset') : t('plugins.marketKindDownload')}</div>
+                                  <div className="dshx-up-desc">{item.descriptionZh}</div>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        )}
+                <div className="dshx-up-desc">{marketSource === null ? t('plugins.marketSourceNoteEmpty') : t('plugins.marketSourceNote')}</div>
               </div>
             )}
           </section>
@@ -799,6 +868,7 @@ export const USER_PLUGIN_PANEL_CSS = `
 .dshx-up-servicerow:hover{color:var(--dsw-alias-brand-primary,#4c7dfd)}
 .dshx-up-servicerow svg{margin-left:auto;color:var(--dsw-alias-label-tertiary,#aaa)}
 .dshx-up-genform{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:10px;background:var(--dsw-alias-bg-base,#fff)}
+.dshx-up-sourceinput{width:100%;box-sizing:border-box;padding:7px 10px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.14));border-radius:8px;background:var(--dsw-alias-bg-base,#fff);color:var(--dsw-alias-label-primary,#171717);font:inherit;font-size:12px}
 .dshx-up-genactions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 .dshx-up-hint{font-size:11px;line-height:1.6;color:var(--dsw-alias-label-secondary,#888)}
 .dshx-up-error{font-size:11px;line-height:1.6;word-break:break-word;color:var(--error,#dc2626)}

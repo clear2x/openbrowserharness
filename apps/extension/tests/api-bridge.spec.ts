@@ -1044,6 +1044,8 @@ describe('chrome-api-bridge', () => {
           ['dev-probe', 'system'],
           ['stock-watcher', 'system'],
           ['bilibili-assistant', 'system'],
+          ['stock-sentinel', 'system'],
+          ['game-player', 'system'],
         ])
       // The extension roster is authorable by construction (chrome.storage is
       // the writable root); no native opener exists to hand a directory to.
@@ -1208,6 +1210,8 @@ describe('chrome-api-bridge', () => {
           'dev-probe',
           'stock-watcher',
           'bilibili-assistant',
+          'stock-sentinel',
+          'game-player',
         ])
 
       // ── copy refusals: bad id, shipped id, unknown source ──
@@ -1243,6 +1247,8 @@ describe('chrome-api-bridge', () => {
         ['dev-probe', 'system', false, '页面调试手'],
         ['stock-watcher', 'system', false, '股市通'],
         ['bilibili-assistant', 'system', false, 'bilibili助手'],
+        ['stock-sentinel', 'system', false, '盯盘哨兵'],
+        ['game-player', 'system', false, '游戏模式'],
         ['review', 'user', false, '评审'],
       ])
       const doc = await panel.rpc('agentPreset.read', { agentPreset: 'review' })
@@ -1332,6 +1338,8 @@ describe('chrome-api-bridge', () => {
         'dev-probe',
         'stock-watcher',
         'bilibili-assistant',
+        'stock-sentinel',
+        'game-player',
         'gone',
         'pro',
         'review',
@@ -1359,6 +1367,8 @@ describe('chrome-api-bridge', () => {
         ['dev-probe', false],
         ['stock-watcher', false],
         ['bilibili-assistant', false],
+        ['stock-sentinel', false],
+        ['game-player', false],
         ['gone', false],
         ['pro', true],
         ['review', false],
@@ -1507,6 +1517,8 @@ describe('chrome-api-bridge', () => {
         ['dev-probe', false],
         ['stock-watcher', false],
         ['bilibili-assistant', false],
+        ['stock-sentinel', false],
+        ['game-player', false],
         ['gone', false],
       ])
       // A default the remove just deleted must not strand the next create:

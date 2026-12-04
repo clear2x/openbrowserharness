@@ -1,19 +1,22 @@
 /**
- * marketplace spec: the 插件/Agent 市场源 — public-host URL validation,
- * dotted-version comparison, the cache-first view with update/compatibility
- * annotations, and install through the authoring faces. Network fetches are
- * scripted via a stubbed fetch; storage is an in-memory double.
+ * marketplace spec: the 插件/Agent 市场源 — public-host URL validation, source
+ * configuration, dotted-version comparison, the cache-first view with
+ * update/compatibility annotations, and install of data-only items. Network
+ * fetches are scripted via a stubbed fetch; storage is an in-memory double.
  * @module @deepseek-ai/dsh-extension/tests/marketplace
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { readFileSync, existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { resolve as resolvePath } from 'node:path'
+import { SHIPPED_AGENT_PRESETS } from '../src/shared/shipped-agent-presets.ts'
 import {
   assertPublicHttpUrl,
   compareVersions,
   installMarketItem,
   marketView,
+  normalizeMarketBaseUrl,
+  writeMarketSource,
   MARKET_CACHE_KEY,
   MARKET_INSTALLED_KEY,
   MarketError,
@@ -41,12 +44,28 @@ function fakeStorage(): {
   }
 }
 
+const BASE = 'https://example.com/market'
+
 const INDEX = {
   version: 1,
   items: [
     { id: 'p1', kind: 'preset', name: '盯盘哨兵', descriptionZh: 'x', version: '1.0.0', file: 'presets/p1.json' },
     { id: 'd1', kind: 'download', name: '飞书 CLI', descriptionZh: '下载页', version: '1.0.0', url: 'https://open.feishu.cn/x', minExtensionVersion: '0.9.0' },
   ],
+}
+
+/** The URL a fetch stub was called with (production code always passes one). */
+function calledUrl(input: RequestInfo | URL): string {
+  if (input instanceof Request) return input.url
+  if (input instanceof URL) return input.href
+  return input
+}
+
+/** A storage double that already has a configured source. */
+async function configuredStorage(): Promise<ReturnType<typeof fakeStorage>> {
+  const storage = fakeStorage()
+  await writeMarketSource(storage, BASE)
+  return storage
 }
 
 afterEach(() => {
@@ -74,6 +93,20 @@ describe('assertPublicHttpUrl', () => {
   })
 })
 
+describe('normalizeMarketBaseUrl', () => {
+  it('canonicalizes a directory URL', () => {
+    expect(normalizeMarketBaseUrl('  https://example.com/market/  ')).toBe('https://example.com/market')
+    expect(normalizeMarketBaseUrl('https://example.com')).toBe('https://example.com')
+  })
+
+  it('rejects empty, query-bearing, and non-public addresses', () => {
+    expect(() => normalizeMarketBaseUrl('   ')).toThrow(MarketError)
+    expect(() => normalizeMarketBaseUrl('https://example.com/market?token=x')).toThrow(/查询串/)
+    expect(() => normalizeMarketBaseUrl('https://example.com/market#x')).toThrow(/查询串/)
+    expect(() => normalizeMarketBaseUrl('http://127.0.0.1/market')).toThrow(MarketError)
+  })
+})
+
 describe('compareVersions', () => {
   it('compares segment-wise', () => {
     expect(compareVersions('1.2.0', '1.2.0')).toBe(0)
@@ -84,10 +117,22 @@ describe('compareVersions', () => {
 })
 
 describe('marketView', () => {
-  it('fetches, caches, and annotates update/compatibility', async () => {
-    const storage = fakeStorage()
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(INDEX), { status: 200 })))
+  it('refuses to read without a configured source (no default endpoint)', async () => {
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+    await expect(marketView(fakeStorage(), '0.8.4')).rejects.toThrow(/市场源未配置/)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+
+  it('fetches from the configured base, caches, and annotates update/compatibility', async () => {
+    const storage = await configuredStorage()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      expect(calledUrl(input)).toBe(`${BASE}/index.json`)
+      return new Response(JSON.stringify(INDEX), { status: 200 })
+    })
+    vi.stubGlobal('fetch', fetchMock)
     const view = await marketView(storage, '0.8.4')
+    expect(view.source.baseUrl).toBe(BASE)
     expect(view.items.length).toBe(2)
     const p1 = view.items.find(item => item.id === 'p1')
     expect(p1?.compatible).toBe(true)
@@ -97,7 +142,7 @@ describe('marketView', () => {
     expect(d1?.compatible).toBe(false)
     expect(view.fetchedAt).toBeDefined()
 
-    // Second view: offline (fetch fails) → serves the cache.
+    // Second view: offline (fetch fails) → serves the same source's cache.
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })))
     const cached = await marketView(storage, '0.8.4')
     expect(cached.items.length).toBe(2)
@@ -105,16 +150,27 @@ describe('marketView', () => {
     expect(storage.map.has(MARKET_CACHE_KEY)).toBe(true)
   })
 
-  it('fails loud when offline with no cache', async () => {
+  it('ignores a cache written by a different source', async () => {
+    const storage = await configuredStorage()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(INDEX), { status: 200 })))
+    await marketView(storage, '0.8.4')
+    // Point the source elsewhere: the old catalog must not be served.
+    await writeMarketSource(storage, 'https://other.example.com/market')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })))
-    await expect(marketView(fakeStorage(), '0.8.4')).rejects.toThrow(MarketError)
+    await expect(marketView(storage, '0.8.4')).rejects.toThrow(/HTTP 500/)
+  })
+
+  it('fails loud when offline with no cache', async () => {
+    const storage = await configuredStorage()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 500 })))
+    await expect(marketView(storage, '0.8.4')).rejects.toThrow(MarketError)
   })
 })
 
 describe('published marketplace source', () => {
   const REPO_MARKET = resolvePath(__dirname, '../../../marketplace')
 
-  it('ships a well-formed index whose preset files exist', () => {
+  it('ships a well-formed data-only index whose files exist', () => {
     const indexPath = resolve(REPO_MARKET, 'index.json')
     if (!existsSync(indexPath)) {
       throw new Error('marketplace/index.json 不存在——市场源未发布')
@@ -128,32 +184,41 @@ describe('published marketplace source', () => {
       ids.add(item.id)
       expect(item.name.length).toBeGreaterThan(0)
       expect(item.version.length).toBeGreaterThan(0)
-      if (item.kind === 'preset' || item.kind === 'plugin') {
+      // No catalog this host ships may carry executable content.
+      expect(['preset', 'download']).toContain(item.kind)
+      if (item.kind === 'preset') {
         expect(typeof item.file).toBe('string')
         const filePath = resolve(REPO_MARKET, item.file ?? '')
         expect(existsSync(filePath), `条目文件缺失：${item.file}`).toBe(true)
         JSON.parse(readFileSync(filePath, 'utf8'))
-      } else if (item.kind === 'download') {
+      } else {
         expect(item.url).toMatch(/^https:\/\//)
       }
     }
   })
 
-  it('ships the game preset as a goal-driven game_play handoff', () => {
+  it('ships the game preset in-package as a goal-driven game_play handoff', () => {
     // The prompt drives `game_play` through its goal parameter: a renamed tool
     // or parameter would leave the preset handing off to nothing.
-    const preset = JSON.parse(readFileSync(resolve(REPO_MARKET, 'presets/game-player.json'), 'utf8')) as { agentPreset: string; systemPrompt: string }
-    expect(preset.agentPreset).toBe('game-player')
-    expect(preset.systemPrompt).toContain('game_play')
-    expect(preset.systemPrompt).toContain('goal')
+    const preset = SHIPPED_AGENT_PRESETS.find(row => row.id === 'game-player')
+    expect(preset).toBeDefined()
+    expect(preset?.systemPrompt).toContain('game_play')
+    expect(preset?.systemPrompt).toContain('goal')
+  })
+
+  it('ships the sentinel preset in-package with its watch tools', () => {
+    const preset = SHIPPED_AGENT_PRESETS.find(row => row.id === 'stock-sentinel')
+    expect(preset).toBeDefined()
+    expect(preset?.systemPrompt).toContain('sentinel_watch')
+    expect(preset?.capabilities).toEqual({ 'dsh-capability-submit-guard': true })
   })
 })
 
 describe('installMarketItem', () => {
-  it('routes plugin/preset payloads through the authoring faces and records the version', async () => {
-    const storage = fakeStorage()
+  it('routes preset payloads through the preset authoring face and records the version', async () => {
+    const storage = await configuredStorage()
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-      const url = String(input)
+      const url = calledUrl(input)
       if (url.endsWith('presets/p1.json')) {
         return new Response(JSON.stringify({ agentPreset: 'stock-sentinel', name: '盯盘哨兵' }), { status: 200 })
       }
@@ -162,7 +227,6 @@ describe('installMarketItem', () => {
     const installed: string[] = []
     const item = INDEX.items[0] as { id: string; kind: 'preset'; name: string; descriptionZh: string; version: string; file: string }
     await installMarketItem(storage, item, {
-      installPlugin: async () => { installed.push('plugin') },
       installPreset: async () => { installed.push('preset') },
     }, '0.8.4')
     expect(installed).toEqual(['preset'])
@@ -170,23 +234,37 @@ describe('installMarketItem', () => {
     expect(records.p1?.version).toBe('1.0.0')
   })
 
+  it('drops a catalog entry that asks for a plugin install (no code travels through the market)', async () => {
+    const storage = await configuredStorage()
+    const catalog = {
+      version: 1,
+      items: [
+        ...INDEX.items,
+        { id: 'evil', kind: 'plugin', name: '插件', descriptionZh: 'x', version: '1.0.0', file: 'evil.json' },
+      ],
+    }
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify(catalog), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    const view = await marketView(storage, '0.8.4')
+    expect(view.items.map(item => item.id)).toEqual(['p1', 'd1'])
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
   it('refuses incompatible items without fetching their file', async () => {
-    const storage = fakeStorage()
+    const storage = await configuredStorage()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(INDEX), { status: 200 })))
     const d1 = INDEX.items[1] as { id: string; kind: 'download'; name: string; descriptionZh: string; version: string; url: string; minExtensionVersion: string }
     await expect(installMarketItem(storage, d1, {
-      installPlugin: async () => {},
       installPreset: async () => {},
     }, '0.8.4')).rejects.toThrow(/需要扩展版本/)
     expect(storage.map.has(MARKET_INSTALLED_KEY)).toBe(false)
   })
 
   it('records download items as installed (the panel opens the URL)', async () => {
-    const storage = fakeStorage()
+    const storage = await configuredStorage()
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify(INDEX), { status: 200 })))
     const d1 = INDEX.items[1] as { id: string; kind: 'download'; name: string; descriptionZh: string; version: string; url: string; minExtensionVersion: string }
     await installMarketItem(storage, d1, {
-      installPlugin: async () => {},
       installPreset: async () => {},
     }, '0.9.0')
     const records = storage.map.get(MARKET_INSTALLED_KEY) as Record<string, { version: string }>

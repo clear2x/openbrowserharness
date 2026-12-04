@@ -6,6 +6,8 @@
  *
  * @module shipped-agent-presets
  */
+import { GAME_PLAYER_PRESET } from './presets/game-player.ts'
+import { STOCK_SENTINEL_PRESET } from './presets/stock-sentinel.ts'
 
 /**
  * One authorable preset: the fields of a desktop preset composition this host
@@ -147,4 +149,6 @@ export const SHIPPED_AGENT_PRESETS: ReadonlyArray<StoredAgentPreset> = [
     ].join('\n'),
     capabilities: { 'dsh-capability-safe-click': true, 'dsh-capability-submit-guard': true },
   },
+  STOCK_SENTINEL_PRESET,
+  GAME_PLAYER_PRESET,
 ]

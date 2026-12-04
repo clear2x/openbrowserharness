@@ -1,64 +1,57 @@
 /**
- * marketplace: the 插件/Agent 市场 — a directory in the extension's GitHub
- * repository (`marketplace/index.json` + item files) is the single source;
- * the panel lists it, installs plugin/preset items through the existing
- * authoring faces, caches what it fetched, and compares versions so an
- * extension update never re-downloads unchanged items.
+ * marketplace: 插件/Agent 市场 — a data-only catalog.
+ *
+ * The source is user-configured: a base URL serving `index.json` plus the item
+ * files it names (a GitHub raw directory, a self-hosted index, anything that
+ * speaks the same shape). Nothing in this module executes what it fetches —
+ * items are prompt presets and download links. The `plugin` kind 0.8.5 shipped
+ * would have compiled a downloaded `code` string in the sandbox page, which
+ * MV3's remotely-hosted-code policy forbids, so the kind is gone and any other
+ * unknown kind fails closed instead of being installed.
  *
  * Caching: the fetched index and each installed item's version live in
  * chrome.storage.local (`dsh-market-*`), which persists across browser and
- * extension updates. Compatibility: an item may declare
- * `minExtensionVersion`; the installed extension's manifest version is
- * compared and incompatible rows are tagged instead of installed.
+ * extension updates; the cache is keyed by the source it came from, so
+ * switching sources never shows another catalog's rows. Compatibility: an item
+ * may declare `minExtensionVersion`; the installed extension's manifest version
+ * is compared and incompatible rows are tagged instead of installed.
  *
  * @module chrome-marketplace
  */
-
-/** The default index source (raw.githubusercontent; jsdelivr mirror fallback). */
-export const MARKET_INDEX_PATH = 'marketplace/index.json'
-export const MARKET_RAW_ORIGIN = 'https://raw.githubusercontent.com'
-export const MARKET_MIRROR_ORIGIN = 'https://cdn.jsdelivr.net'
-export const MARKET_REPO = 'clear2x/openbrowserharness'
 
 /** The storage keys: the fetched index cache and the installed registry. */
 export const MARKET_CACHE_KEY = 'dsh-market-cache'
 export const MARKET_INSTALLED_KEY = 'dsh-market-installed'
 
-/** The storage key of an optional source override ({origin, repo, path}). */
+/** The storage key of the user-configured source ({baseUrl}). */
 export const MARKET_SOURCE_KEY = 'dsh-market-source'
 
-/** An optional market source override (self-hosted / fork catalog). */
-export interface MarketSourceOverride {
-  origin: string
-  repo: string
-  path?: string
+/** The relative index path under the configured base URL. */
+export const MARKET_INDEX_PATH = 'index.json'
+
+/** A user-configured market source: a base URL whose `index.json` lists the items. */
+export interface MarketSource {
+  baseUrl: string
 }
 
-/** Read the source override; absent/corrupt storage is the official default. */
-export async function readMarketSourceOverride(storage: MarketStorage): Promise<MarketSourceOverride | undefined> {
-  try {
-    const stored = await storage.storageGet([MARKET_SOURCE_KEY])
-    const value = stored[MARKET_SOURCE_KEY] as Partial<MarketSourceOverride> | undefined
-    if (typeof value?.origin === 'string' && typeof value?.repo === 'string' && value.origin !== '' && value.repo !== '') {
-      return { origin: value.origin, repo: value.repo, ...(typeof value.path === 'string' && value.path !== '' ? { path: value.path } : {}) }
-    }
-  } catch {
-    // No override → official default.
-  }
-  return undefined
+/** The storage subset the market needs. */
+export interface MarketStorage {
+  storageGet(keys: string[]): Promise<Record<string, unknown>>
+  storageSet(items: Record<string, unknown>): Promise<void>
 }
 
 /** One marketplace item as index.json lists it. */
 export interface MarketItem {
   id: string
-  kind: 'plugin' | 'preset' | 'download'
+  /** Catalog kinds this host can honor: prompt presets and external download links. */
+  kind: 'preset' | 'download'
   name: string
   descriptionZh: string
   /** The item's own semver-ish version (compared against the installed one). */
   version: string
   /** Minimum extension version; older extensions see the row as incompatible. */
   minExtensionVersion?: string
-  /** The file path under the marketplace directory (plugin/preset items). */
+  /** The file path under the market base URL (preset items). */
   file?: string
   /** The external download page (download items, e.g. 飞书 CLI). */
   url?: string
@@ -76,15 +69,9 @@ export interface MarketInstalledRecord {
   installedAt: number
 }
 
-/** The storage subset the market needs. */
-export interface MarketStorage {
-  storageGet(keys: string[]): Promise<Record<string, unknown>>
-  storageSet(items: Record<string, unknown>): Promise<void>
-}
-
-/** Parse-error or shape-mismatch of a fetched document. */
+/** A fetch, shape, or install rejection; `code` is what the panel shows. */
 export class MarketError extends Error {
-  readonly code: 'MARKET_FETCH_FAILED' | 'MARKET_SHAPE_INVALID' | 'MARKET_ITEM_INCOMPATIBLE'
+  readonly code: 'MARKET_FETCH_FAILED' | 'MARKET_SHAPE_INVALID' | 'MARKET_ITEM_INCOMPATIBLE' | 'MARKET_SOURCE_UNCONFIGURED' | 'MARKET_KIND_UNSUPPORTED'
 
   constructor(message: string, code: MarketError['code']) {
     super(message)
@@ -119,6 +106,50 @@ export function assertPublicHttpUrl(url: string): URL {
   return parsed
 }
 
+/**
+ * Canonicalize a user-typed market base URL: public http(s), no query/hash,
+ * no trailing slash (every fetch appends a relative path).
+ * @param raw - the address the user typed.
+ * @returns the base URL without a trailing slash.
+ */
+export function normalizeMarketBaseUrl(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed === '') throw new MarketError('市场源地址不能为空', 'MARKET_SHAPE_INVALID')
+  const parsed = assertPublicHttpUrl(trimmed)
+  if (parsed.search !== '' || parsed.hash !== '') {
+    throw new MarketError('市场源地址只填目录，不要带查询串或锚点', 'MARKET_SHAPE_INVALID')
+  }
+  return parsed.href.replace(/\/+$/, '')
+}
+
+/** Read the configured source; absent/corrupt storage means unconfigured. */
+export async function readMarketSource(storage: MarketStorage): Promise<MarketSource | undefined> {
+  try {
+    const stored = await storage.storageGet([MARKET_SOURCE_KEY])
+    const value = stored[MARKET_SOURCE_KEY] as Partial<MarketSource> | undefined
+    if (typeof value?.baseUrl === 'string' && value.baseUrl !== '') return { baseUrl: value.baseUrl }
+  } catch {
+    // Unreadable storage is the unconfigured state.
+  }
+  return undefined
+}
+
+/**
+ * Persist a source, or clear it when the user enters nothing.
+ * @param storage - the storage face.
+ * @param raw - the base URL the user typed; empty clears the source.
+ * @returns the saved source, or undefined after a clear.
+ */
+export async function writeMarketSource(storage: MarketStorage, raw: string | null): Promise<MarketSource | undefined> {
+  if (raw === null || raw.trim() === '') {
+    await storage.storageSet({ [MARKET_SOURCE_KEY]: null })
+    return undefined
+  }
+  const source: MarketSource = { baseUrl: normalizeMarketBaseUrl(raw) }
+  await storage.storageSet({ [MARKET_SOURCE_KEY]: source })
+  return source
+}
+
 /** Compare dotted versions: -1 older, 0 equal, 1 newer (segment-wise numeric). */
 export function compareVersions(a: string, b: string): number {
   const pa = a.split('.').map(part => Number.parseInt(part, 10) || 0)
@@ -149,38 +180,24 @@ async function noteInstalled(storage: MarketStorage, id: string, version: string
   await storage.storageSet({ [MARKET_INSTALLED_KEY]: records })
 }
 
-/** Fetch a marketplace document (source override aware; public hosts only). */
-async function fetchDocument(path: string, storage: MarketStorage): Promise<unknown> {
-  const override = await readMarketSourceOverride(storage)
-  const origin = override?.origin ?? MARKET_RAW_ORIGIN
-  const repo = override?.repo ?? MARKET_REPO
-  const indexPath = override?.path !== undefined ? `${override.path}/${path}` : path
-  const urls: string[] = []
-  if (override === undefined) {
-    // Official default: raw origin + jsdelivr mirror fallback.
-    urls.push(`${origin}/${repo}/${indexPath}`, `${MARKET_MIRROR_ORIGIN}/gh/${repo}@main/${indexPath}`)
-  } else {
-    urls.push(`${origin}/${repo}/${indexPath}`)
+/** Fetch one document relative to the configured source (public http(s) only). */
+async function fetchDocument(source: MarketSource, path: string): Promise<unknown> {
+  const url = assertPublicHttpUrl(`${source.baseUrl}/${path}`)
+  let response: Response
+  try {
+    response = await fetch(url)
+  } catch (error: unknown) {
+    throw new MarketError(
+      `市场文档拉取失败：${error instanceof Error ? error.message : String(error)}`,
+      'MARKET_FETCH_FAILED',
+    )
   }
-  let lastError = 'no attempt'
-  for (const [attempt, rawUrl] of urls.entries()) {
-    const url = assertPublicHttpUrl(rawUrl)
-    try {
-      const response = await fetch(url)
-      if (!response.ok) {
-        lastError = `HTTP ${String(response.status)}`
-        continue
-      }
-      return await response.json()
-    } catch (error: unknown) {
-      if (error instanceof MarketError) throw error
-      lastError = error instanceof Error ? error.message : String(error)
-      if (attempt === urls.length - 1) {
-        throw new MarketError(`市场文档拉取失败（直连与镜像均失败：${lastError}）`, 'MARKET_FETCH_FAILED')
-      }
-    }
+  if (!response.ok) throw new MarketError(`市场文档拉取失败：HTTP ${String(response.status)}`, 'MARKET_FETCH_FAILED')
+  try {
+    return await response.json()
+  } catch {
+    throw new MarketError('市场文档不是合法 JSON', 'MARKET_SHAPE_INVALID')
   }
-  throw new MarketError(`市场文档拉取失败：${lastError}`, 'MARKET_FETCH_FAILED')
 }
 
 /** Validate one index document's shape (loud, never partial). */
@@ -192,7 +209,7 @@ function parseIndex(document: unknown): MarketIndex {
     version: 1,
     items: items.filter((entry): entry is MarketItem => {
       const item = entry as MarketItem
-      return typeof item?.id === 'string' && typeof item?.kind === 'string'
+      return typeof item?.id === 'string' && (item?.kind === 'preset' || item?.kind === 'download')
         && typeof item?.name === 'string' && typeof item?.version === 'string'
     }),
   }
@@ -207,15 +224,20 @@ function parseIndex(document: unknown): MarketIndex {
  * @returns the annotated items and the fetch age.
  */
 export async function marketView(storage: MarketStorage, extensionVersion: string): Promise<{
+  source: MarketSource
   fetchedAt?: number
   items: Array<MarketItem & { installedVersion?: string; updateAvailable: boolean; compatible: boolean }>
 }> {
+  const source = await readMarketSource(storage)
+  if (source === undefined) {
+    throw new MarketError('市场源未配置：先填写一个包含 index.json 的目录地址', 'MARKET_SOURCE_UNCONFIGURED')
+  }
   let index: MarketIndex | undefined
   let fetchedAt: number | undefined
   try {
     const stored = await storage.storageGet([MARKET_CACHE_KEY])
-    const cached = stored[MARKET_CACHE_KEY] as { fetchedAt?: number; index?: MarketIndex } | undefined
-    if (cached?.index !== undefined) {
+    const cached = stored[MARKET_CACHE_KEY] as { fetchedAt?: number; baseUrl?: string; index?: MarketIndex } | undefined
+    if (cached?.index !== undefined && cached.baseUrl === source.baseUrl) {
       index = cached.index
       fetchedAt = cached.fetchedAt
     }
@@ -223,16 +245,17 @@ export async function marketView(storage: MarketStorage, extensionVersion: strin
     // Cache miss: fetch fresh below.
   }
   try {
-    const fresh = parseIndex(await fetchDocument(MARKET_INDEX_PATH, storage))
+    const fresh = parseIndex(await fetchDocument(source, MARKET_INDEX_PATH))
     index = fresh
     fetchedAt = Date.now()
-    await storage.storageSet({ [MARKET_CACHE_KEY]: { fetchedAt, index: fresh } })
-  } catch {
-    // Both origins failed: serve the cache (if any) — the panel says how old.
-    if (index === undefined) throw new MarketError('市场索引不可用（离线且无缓存）', 'MARKET_FETCH_FAILED')
+    await storage.storageSet({ [MARKET_CACHE_KEY]: { fetchedAt, baseUrl: source.baseUrl, index: fresh } })
+  } catch (error: unknown) {
+    // The fetch failed: serve this source's cache when there is one, else fail loud.
+    if (index === undefined) throw error
   }
   const records = await installedRecords(storage)
   return {
+    source,
     ...(fetchedAt === undefined ? {} : { fetchedAt }),
     items: index.items.map((item) => {
       const installed = records[item.id]
@@ -247,20 +270,18 @@ export async function marketView(storage: MarketStorage, extensionVersion: strin
 }
 
 /**
- * Install one market item. `plugin` and `preset` kinds fetch their file and
- * hand the payload to the caller-provided installers (the existing
- * authoring faces — plugin.write / agentPreset.copy); `download` items only
- * open their URL and need no install.
+ * Install one market item. `preset` items fetch their JSON and hand it to the
+ * preset authoring face; `download` items only open their URL and need no
+ * install. Any other kind is rejected — no catalog may hand this host code.
  * @param storage - the storage face.
  * @param item - the index item to install.
- * @param installers - the authoring faces for plugin/preset payloads.
+ * @param installers - the preset authoring face.
  * @param extensionVersion - the running extension version (compatibility gate).
  */
 export async function installMarketItem(
   storage: MarketStorage,
   item: MarketItem,
   installers: {
-    installPlugin(payload: unknown): Promise<void>
     installPreset(payload: unknown): Promise<void>
   },
   extensionVersion: string,
@@ -277,14 +298,17 @@ export async function installMarketItem(
     await noteInstalled(storage, item.id, item.version)
     return
   }
+  if (item.kind !== 'preset') {
+    throw new MarketError(`「${item.name}」的类型 ${String((item as { kind: unknown }).kind)} 不受支持：市场只提供预设与下载链接`, 'MARKET_KIND_UNSUPPORTED')
+  }
   if (typeof item.file !== 'string' || item.file === '') {
     throw new MarketError(`「${item.name}」缺 file 字段`, 'MARKET_SHAPE_INVALID')
   }
-  const document = await fetchDocument(`marketplace/${item.file}`, storage)
-  if (item.kind === 'plugin') {
-    await installers.installPlugin(document)
-  } else {
-    await installers.installPreset(document)
+  const source = await readMarketSource(storage)
+  if (source === undefined) {
+    throw new MarketError('市场源未配置：先填写一个包含 index.json 的目录地址', 'MARKET_SOURCE_UNCONFIGURED')
   }
+  const document = await fetchDocument(source, item.file)
+  await installers.installPreset(document)
   await noteInstalled(storage, item.id, item.version)
 }

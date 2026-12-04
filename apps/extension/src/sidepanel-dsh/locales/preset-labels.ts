@@ -25,6 +25,8 @@ export const AGENT_PRESET_LABEL_KEYS: Readonly<Record<string, AgentPresetLabelKe
   'dev-probe': { nameKey: 'presetLabel.devProbe.name', descriptionKey: 'presetLabel.devProbe.description' },
   'stock-watcher': { nameKey: 'presetLabel.stockWatcher.name', descriptionKey: 'presetLabel.stockWatcher.description' },
   'bilibili-assistant': { nameKey: 'presetLabel.bilibiliAssistant.name', descriptionKey: 'presetLabel.bilibiliAssistant.description' },
+  'stock-sentinel': { nameKey: 'presetLabel.stockSentinel.name', descriptionKey: 'presetLabel.stockSentinel.description' },
+  'game-player': { nameKey: 'presetLabel.gamePlayer.name', descriptionKey: 'presetLabel.gamePlayer.description' },
 }
 
 /**

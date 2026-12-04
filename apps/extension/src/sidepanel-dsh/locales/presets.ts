@@ -24,6 +24,10 @@ export const presetsZh = {
   'presetLabel.stockWatcher.description': '监听预设的财经 UP 主最新动态，视频必读内容，提炼个股与市场信号；配合定时任务做每日增量监控。',
   'presetLabel.bilibiliAssistant.name': 'bilibili助手',
   'presetLabel.bilibiliAssistant.description': '像真人一样操作 B 站网页：搜索、看视频、读评论与动态、管理收藏关注，互动只在你的明确指令下进行；全程真实页面操作，不调用接口。',
+  'presetLabel.stockSentinel.name': '盯盘哨兵',
+  'presetLabel.stockSentinel.description': '交互式开通盯盘（问清页面与指标后自动挂哨兵，本地 AI 盯盘），哨兵升级证据自动回传本会话，核对并输出决策建议；不构成投资建议。',
+  'presetLabel.gamePlayer.name': '游戏模式',
+  'presetLabel.gamePlayer.description': '看懂当前游戏页面后把操作交给本地决策模型：分段交接（每段 10–15 轮）并逐段复盘，操作日志实时显示在对话框；卡住时改写目标问句或说明能力边界。',
 } as const
 
 export type PresetsLocaleKey = keyof typeof presetsZh
@@ -47,4 +51,8 @@ export const presetsEn: Record<PresetsLocaleKey, string> = {
   'presetLabel.stockWatcher.description': 'Watches the finance creators you choose, reads every video, and distills stock and market signals; pair it with a schedule for daily checks',
   'presetLabel.bilibiliAssistant.name': 'Bilibili assistant',
   'presetLabel.bilibiliAssistant.description': 'Operates the Bilibili website like a person: search, watch videos, read comments and updates, manage favorites and follows; interactions happen only on your explicit instruction — real page operations throughout, never an API call',
+  'presetLabel.stockSentinel.name': 'Stock sentinel',
+  'presetLabel.stockSentinel.description': 'Sets up monitoring interactively (asks for the page and the indicators, then registers a local-AI sentinel) and delivers escalation evidence back into this conversation for a decision call; not investment advice',
+  'presetLabel.gamePlayer.name': 'Game mode',
+  'presetLabel.gamePlayer.description': 'Reads the current game page, then hands play to the local decision model in segments of 10–15 rounds with a review between segments; the operation log streams into the chat, and a stuck segment rewrites the goal question instead of guessing',
 }

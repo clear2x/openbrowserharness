@@ -89,12 +89,12 @@ const MCP_TOOLS: ReadonlyArray<{
   },
   {
     name: 'market_list',
-    description: '列出插件/Agent 市场目录（GitHub 仓库 marketplace/ 源）：条目、版本、已装版本、更新与兼容标记。',
+    description: '列出插件/Agent 市场目录（源地址由用户在「用户插件 → 市场」里填写）：条目、版本、已装版本、更新与兼容标记。',
     inputSchema: { type: 'object', properties: {} },
   },
   {
     name: 'market_install',
-    description: '安装/更新一个市场条目（plugin 写入用户插件名册；preset 写入 Agent 预设名册；download 条目只登记）。',
+    description: '安装/更新一个市场条目（preset 写入 Agent 预设名册；download 条目只登记；其它类型一律拒绝——市场不搬运代码）。',
     inputSchema: {
       type: 'object',
       required: ['id'],
