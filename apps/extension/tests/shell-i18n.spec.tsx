@@ -28,7 +28,7 @@ import { shellEn } from '../src/sidepanel-dsh/locales/dictionaries.ts'
 import { AgentPresetsPage } from '../src/sidepanel-dsh/presets-page.tsx'
 import { rpc } from '../src/sidepanel-dsh/rpc-client.ts'
 import type { RpcOutcome } from '../src/sidepanel-dsh/rpc-client.ts'
-import { ServicesPanel } from '../src/sidepanel-dsh/services-panel.tsx'
+import { AboutSection, AiLocalSection, CredentialsSection } from '../src/sidepanel-dsh/settings-sections.tsx'
 import { TrajectoryHost } from '../src/sidepanel-dsh/trajectory-host.tsx'
 import { UserPluginPanel } from '../src/sidepanel-dsh/user-plugin-panel.tsx'
 
@@ -275,7 +275,6 @@ describe('shell surfaces under en', () => {
         sessionId="session-main"
         sendPrompt={vi.fn()}
         onClose={vi.fn()}
-        onOpenServices={vi.fn()}
         rpc={pluginRpc}
       />,
     )
@@ -297,21 +296,27 @@ describe('shell surfaces under en', () => {
     expectEnglish()
   })
 
-  it('renders the services panel with every card and the update line', async () => {
+  it('renders the former services cards as their own settings sections', async () => {
     await openShell(['en-US'])
     scriptRpc()
-    const { container } = render(<ServicesPanel onClose={vi.fn()} />)
-    await waitFor(() => { expect(container.textContent).toContain('Local AI') })
-    expect(container.textContent).toContain('Device tier: Real GPU (WebGPU available) · Gemini Nano: Built-in model ready')
-    expect(container.textContent).toContain('Whisper base transcription')
-    expect(container.textContent).toContain('Local speech transcription for videos without subtitles (the higher-quality Chinese tier)')
+    const local = render(<AiLocalSection />)
+    await waitFor(() => { expect(local.container.textContent).toContain('Local AI') })
+    expect(local.container.textContent).toContain('Device tier: Real GPU (WebGPU available) · Gemini Nano: Built-in model ready')
+    expect(local.container.textContent).toContain('Whisper base transcription')
+    expect(local.container.textContent).toContain('Local speech transcription for videos without subtitles (the higher-quality Chinese tier)')
     // A catalogued model reads from the dictionary, never from the wire's zh label.
-    expect(container.textContent).not.toContain('wire label')
-    expect(container.textContent).toContain('DEEPSEEK_API_KEY')
-    expect(container.textContent).toContain('OpenBrowserHarness v')
+    expect(local.container.textContent).not.toContain('wire label')
+    expectEnglish()
+
+    const about = render(<AboutSection />)
+    expect(about.container.textContent).toContain('OpenBrowserHarness v')
     expectEnglish()
     fireEvent.click(screen.getByRole('button', { name: /Check/ }))
-    await waitFor(() => { expect(container.textContent).toContain('9.9.9') })
+    await waitFor(() => { expect(about.container.textContent).toContain('9.9.9') })
+    expectEnglish()
+
+    const credentials = render(<CredentialsSection />)
+    await waitFor(() => { expect(credentials.container.textContent).toContain('DEEPSEEK_API_KEY') })
     expectEnglish()
   })
 })

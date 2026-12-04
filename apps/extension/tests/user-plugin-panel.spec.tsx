@@ -60,7 +60,7 @@ const ROSTER: UserPluginItem[] = [
 ]
 
 function renderPanel(rpc: PluginRpc, sendPrompt = vi.fn()): { sendPrompt: ReturnType<typeof vi.fn> } {
-  render(<UserPluginPanel sessionId="session-main" sendPrompt={sendPrompt} onClose={vi.fn()} onOpenServices={vi.fn()} rpc={rpc} />)
+  render(<UserPluginPanel sessionId="session-main" sendPrompt={sendPrompt} onClose={vi.fn()} rpc={rpc} />)
   return { sendPrompt }
 }
 

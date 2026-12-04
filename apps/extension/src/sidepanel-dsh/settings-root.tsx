@@ -38,7 +38,7 @@
  *
  * @module settings-root
  */
-import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { JSX } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -53,13 +53,20 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CloudIcon,
+  CpuIcon,
   DatabaseIcon,
+  DocIcon,
   GearIcon,
+  GlobeIcon,
+  ServerIcon,
+  ShieldIcon,
 } from './icons.tsx'
 // Source-plane import from the replaced package (not staged as a bundle):
 // the compiled client.js is a self-registering script, unusable as a module.
 import { GeneralSection } from '../../../../packages/client/ui-settings-general/src/client/GeneralSection.tsx'
 import { AgentPresetsPage } from './presets-page.tsx'
+import { AboutSection, AccountSection, AiLocalSection, CredentialsSection, McpSection, UPDATE_CHECK_STORAGE_KEY } from './settings-sections.tsx'
+import type { UpdateCheckCache } from './settings-sections.tsx'
 
 /** The module id this file registers under (see manifest.ts/boot.ts). */
 export const name = 'extension-settings-root'
@@ -161,7 +168,37 @@ function sectionIcon(id: string): JSX.Element {
   if (id === 'models') return <DatabaseIcon size={16} />
   if (id === 'plugins') return <BoltIcon size={16} />
   if (id === 'agent-presets' || id === 'presets') return <CloudIcon size={16} />
+  if (id === 'account') return <GlobeIcon size={16} />
+  if (id === 'credentials') return <ShieldIcon size={16} />
+  if (id === 'mcp') return <ServerIcon size={16} />
+  if (id === 'ai-local') return <CpuIcon size={16} />
+  if (id === 'about') return <DocIcon size={16} />
   return <GearIcon size={16} />
+}
+
+/**
+ * The trigger's update dot: mirrors the 关于 page's cached update-check
+ * outcome so a newer release is visible without opening the settings at
+ * all (the former services rail item's dot, moved here with the panel).
+ */
+function useUpdateDot(): boolean {
+  const [updateAvailable, setUpdateAvailable] = useState(false)
+  useEffect(() => {
+    if (typeof chrome === 'undefined' || chrome.storage === undefined) return undefined
+    const read = async (): Promise<void> => {
+      const stored = await chrome.storage.local.get(UPDATE_CHECK_STORAGE_KEY)
+      setUpdateAvailable((stored[UPDATE_CHECK_STORAGE_KEY] as UpdateCheckCache | undefined)?.available === true)
+    }
+    void read()
+    const onChanged = (changes: Record<string, chrome.storage.StorageChange>): void => {
+      if (UPDATE_CHECK_STORAGE_KEY in changes) {
+        setUpdateAvailable((changes[UPDATE_CHECK_STORAGE_KEY].newValue as UpdateCheckCache | undefined)?.available === true)
+      }
+    }
+    chrome.storage.onChanged.addListener(onChanged)
+    return () => { chrome.storage.onChanged.removeListener(onChanged) }
+  }, [])
+  return updateAvailable
 }
 
 /**
@@ -175,6 +212,7 @@ function sectionIcon(id: string): JSX.Element {
  */
 function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.Element {
   const t = useShellT()
+  const updateAvailable = useUpdateDot()
   const [open, setOpen] = useState(() => window.location.pathname.endsWith('/settings.html'))
   const [activeId, setActiveId] = useState<string | undefined>(undefined)
   const subscribe = useCallback((onStoreChange: () => void): (() => void) =>
@@ -200,23 +238,25 @@ function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.E
           aria-label={t('settings.title')}
           aria-haspopup="dialog"
           aria-expanded={open}
-          title={t('settings.title')}
+          title={updateAvailable ? t('settings.updateAvailable') : t('settings.title')}
           onClick={() => { setOpen(true) }}
         >
           <GearIcon size={14} />
           <span className="dshx-railitem-label">{t('settings.title')}</span>
+          {updateAvailable && <span className="dshx-updot" aria-hidden="true" />}
         </button>
       ) : (
         <button
           type="button"
           className="dshx-iconbtn"
-          aria-label={t('settings.title')}
+          aria-label={updateAvailable ? t('settings.updateAvailable') : t('settings.title')}
           aria-haspopup="dialog"
           aria-expanded={open}
-          title={t('settings.title')}
+          title={updateAvailable ? t('settings.updateAvailable') : t('settings.title')}
           onClick={() => { setOpen(true) }}
         >
           <GearIcon size={14} />
+          {updateAvailable && <span className="dshx-updot" aria-hidden="true" />}
         </button>
       )}
       {open && createPortal((
@@ -302,4 +342,37 @@ export function apply(ctx: ClientContext): void {
     order: 20,
     label: () => shellT()('composer.preset.chipLabel'),
   }, AgentPresetsPage))
+
+  // The former「服务」panel's cards, each its own categorized settings page
+  // (the services rail item retired). Orders continue past the presets page.
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'account',
+    order: 30,
+    label: () => shellT()('settings.services.account'),
+  }, AccountSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'credentials',
+    order: 31,
+    label: () => shellT()('settings.services.credentials'),
+  }, CredentialsSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'mcp',
+    order: 32,
+    label: () => shellT()('settings.services.mcp'),
+  }, McpSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'ai-local',
+    order: 33,
+    label: () => shellT()('settings.services.aiLocal'),
+  }, AiLocalSection))
+  ctx.slots.inject('settings.section', () => ctx.slots.register({
+    name: 'settings.section',
+    id: 'about',
+    order: 34,
+    label: () => shellT()('settings.services.about'),
+  }, AboutSection))
 }

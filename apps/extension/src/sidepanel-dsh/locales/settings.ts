@@ -1,7 +1,8 @@
 /**
  * Copy of the settings root and the shell's transport and workspace helpers.
  * The transport refusals surface in the shell's notices, so they follow the
- * locale like any other copy.
+ * locale like any other copy. The former services panel's rows live here as
+ * their own categorized sections.
  *
  * @module extension-shell-locales-settings
  */
@@ -12,6 +13,12 @@ export const settingsZh = {
   'settings.closeLabel': '关闭设置',
   'settings.loading': '设置加载中…',
   'settings.general': '通用设置',
+  'settings.updateAvailable': '设置（有新版本发布）',
+  'settings.services.account': '账号',
+  'settings.services.credentials': '凭证',
+  'settings.services.mcp': 'MCP',
+  'settings.services.aiLocal': '本地 AI',
+  'settings.services.about': '关于',
 
   'rpc.runtimeUnavailable': 'chrome.runtime 在当前环境不可用',
   'rpc.bridgeDisconnected': 'dsh-api 桥已断开',
@@ -28,6 +35,12 @@ export const settingsEn: Record<SettingsLocaleKey, string> = {
   'settings.closeLabel': 'Close settings',
   'settings.loading': 'Loading settings…',
   'settings.general': 'General',
+  'settings.updateAvailable': 'Settings (a new version is available)',
+  'settings.services.account': 'Account',
+  'settings.services.credentials': 'Credentials',
+  'settings.services.mcp': 'MCP',
+  'settings.services.aiLocal': 'Local AI',
+  'settings.services.about': 'About',
 
   'rpc.runtimeUnavailable': 'chrome.runtime is unavailable in this environment',
   'rpc.bridgeDisconnected': 'The dsh-api bridge disconnected',

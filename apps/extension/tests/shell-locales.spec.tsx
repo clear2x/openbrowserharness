@@ -100,7 +100,7 @@ function shellSources(dir: string, out: string[] = []): string[] {
 /** A component rendering one dictionary entry through the render-time seat. */
 function Probe(): JSX.Element {
   const t = useShellT()
-  return <span>{t('shell.rail.services')}</span>
+  return <span>{t('settings.general')}</span>
 }
 
 afterEach(() => {
@@ -203,20 +203,20 @@ describe('shell dictionaries', () => {
 
 describe('shell locale seat', () => {
   it('answers from the zh dictionary before a face is bound', () => {
-    expect(shellT()('shell.rail.services')).toBe('服务')
+    expect(shellT()('settings.general')).toBe('通用设置')
     expect(shellT()('shell.time.minutesAgo', { count: 3 })).toBe('3分钟前')
   })
 
   it.each([
-    [['zh-CN', 'zh'], '服务'],
-    [['zh-TW'], '服务'],
-    [['en-US', 'en'], 'Services'],
-    [['fr-FR', 'fr'], 'Services'],
-    [[], 'Services'],
+    [['zh-CN', 'zh'], '通用设置'],
+    [['zh-TW'], '通用设置'],
+    [['en-US', 'en'], 'General'],
+    [['fr-FR', 'fr'], 'General'],
+    [[], 'General'],
   ] as const)('follows the browser languages %j through the real runtime', async (languages, expected) => {
     const ctx = panel(languages)
     const holder = await ctx.plugin(installer)
-    expect(shellT()('shell.rail.services')).toBe(expected)
+    expect(shellT()('settings.general')).toBe(expected)
     expect(ctx.locale.bind(SHELL_NS)('shell.brand.name')).toBe('OpenBrowserHarness')
     await holder.dispose()
   })
@@ -226,7 +226,7 @@ describe('shell locale seat', () => {
     const holder = await ctx.plugin(installer)
     ctx.locale.addLanguage({ id: 'ja', label: '日本語', fallback: 'en' })
     act(() => { ctx.locale.setLocale('ja') })
-    expect(shellT()('shell.rail.services')).toBe('Services')
+    expect(shellT()('settings.general')).toBe('General')
     await holder.dispose()
   })
 
@@ -234,11 +234,11 @@ describe('shell locale seat', () => {
     const ctx = panel(['zh-CN'])
     const holder = await ctx.plugin(installer)
     render(<Probe />)
-    expect(screen.getByText('服务')).toBeTruthy()
+    expect(screen.getByText('通用设置')).toBeTruthy()
     act(() => { ctx.locale.setLocale('en') })
-    expect(screen.getByText('Services')).toBeTruthy()
+    expect(screen.getByText('General')).toBeTruthy()
     act(() => { ctx.locale.setLocale('zh') })
-    expect(screen.getByText('服务')).toBeTruthy()
+    expect(screen.getByText('通用设置')).toBeTruthy()
     await holder.dispose()
   })
 
@@ -247,12 +247,15 @@ describe('shell locale seat', () => {
     const first = await ctx.plugin(installer)
     const second = await ctx.plugin(installer)
     await first.dispose()
-    expect(shellT()('shell.rail.services')).toBe('Services')
+    expect(shellT()('settings.general')).toBe('General')
     await second.dispose()
-    expect(shellT()('shell.rail.services')).toBe('shell.rail.services')
+    // An unregistered dictionary answers with the key itself (the miss shape);
+    // the string face sidesteps the key typing since the missing key has none.
+    const missT = shellT() as (key: string) => string
+    expect(missT('shell.rail.gone')).toBe('shell.rail.gone')
     // A later installer registers again instead of colliding with a stale entry.
     const third = await ctx.plugin(installer)
-    expect(shellT()('shell.rail.services')).toBe('Services')
+    expect(shellT()('settings.general')).toBe('General')
     await third.dispose()
   })
 
@@ -261,11 +264,11 @@ describe('shell locale seat', () => {
     const olderHolder = await older.plugin(installer)
     const newer = panel(['en-US'])
     const newerHolder = await newer.plugin(installer)
-    expect(shellT()('shell.rail.services')).toBe('Services')
+    expect(shellT()('settings.general')).toBe('General')
     await newerHolder.dispose()
     bindShellLocaleFace(older.locale)
     // The older root's registration was never touched by the newer root's unload.
-    expect(shellT()('shell.rail.services')).toBe('服务')
+    expect(shellT()('settings.general')).toBe('通用设置')
     await olderHolder.dispose()
   })
 

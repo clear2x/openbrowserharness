@@ -128,7 +128,6 @@ import { AttachmentStrip, ATTACHMENT_CSS, imagePromptParts, pickImageFiles, useC
 import type { ModelGroup } from './composer-bar.tsx'
 import { InteractionCards, INTERACTION_CARDS_CSS, useInteractionPendingCount } from './interaction-cards.tsx'
 import { UserPluginPanel, USER_PLUGIN_PANEL_CSS } from './user-plugin-panel.tsx'
-import { ServicesPanel, UPDATE_CHECK_STORAGE_KEY, type UpdateCheckCache } from './services-panel.tsx'
 import { MCP_PANEL_CSS } from './mcp-panel.tsx'
 import { CREDENTIALS_CARD_CSS } from './credentials-card.tsx'
 import { ACCOUNT_CARD_CSS } from './account-card.tsx'
@@ -157,7 +156,6 @@ import {
   PencilIcon,
   PuzzleIcon,
   RetryIcon,
-  ServerIcon,
 } from './icons.tsx'
 import {
   localWorkspaceStatus,
@@ -2406,8 +2404,8 @@ function RailWorkspaceSection({ sessionKey }: { sessionKey: string }): JSX.Eleme
  */
 function SessionRail({
   sessions, currentId, currentRunning, onSelect, onNewSession, onRename, onDelete, onClearAll,
-  pluginsOpen, servicesOpen, automationOpen, updateAvailable,
-  onOpenPlugins, onOpenServices, onOpenAutomation, settingsMount,
+  pluginsOpen, automationOpen,
+  onOpenPlugins, onOpenAutomation, settingsMount,
 }: {
   sessions: SessionSummary[]
   currentId: string
@@ -2419,11 +2417,8 @@ function SessionRail({
   onDelete: (sessionId: string) => void
   onClearAll: () => void
   pluginsOpen: boolean
-  servicesOpen: boolean
   automationOpen: boolean
-  updateAvailable: boolean
   onOpenPlugins: () => void
-  onOpenServices: () => void
   onOpenAutomation: () => void
   settingsMount: ReactNode
 }): JSX.Element {
@@ -2480,17 +2475,6 @@ function SessionRail({
         >
           <ClockIcon size={14} />
           <span className="dshx-railitem-label">{t('shell.rail.automation')}</span>
-        </button>
-        <button
-          type="button"
-          className={`dshx-railitem${servicesOpen ? ' is-active' : ''}`}
-          aria-label={updateAvailable ? t('shell.rail.servicesUpdate') : t('shell.rail.services')}
-          title={updateAvailable ? t('shell.rail.servicesUpdate') : undefined}
-          onClick={onOpenServices}
-        >
-          <ServerIcon size={14} />
-          <span className="dshx-railitem-label">{t('shell.rail.services')}</span>
-          {updateAvailable && <span className="dshx-updot" aria-hidden="true" />}
         </button>
         <div className="dshx-railitem-host">{settingsMount}</div>
       </nav>
@@ -2787,12 +2771,8 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
   const [detailsOpen, setDetailsOpen] = useState(layout.isOpen())
   /** User-plugin panel visibility; exclusive with the tool-details aside. */
   const [pluginsOpen, setPluginsOpen] = useState(false)
-  /** Services panel visibility; exclusive with plugins and the tool-details aside. */
-  const [servicesOpen, setServicesOpen] = useState(false)
-  /** Automation panel visibility; exclusive with plugins/services and the details aside. */
+  /** Automation panel visibility; exclusive with plugins and the details aside. */
   const [automationOpen, setAutomationOpen] = useState(false)
-  /** A newer release exists (cached by the services panel's 关于 check) — dots the plugin trigger. */
-  const [updateAvailable, setUpdateAvailable] = useState(false)
   const [inputText, setInputText] = useState('')
   /**
    * Learned sites whose cheat sheet is being injected right now (feeds the
@@ -2934,25 +2914,6 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
     void rpc('session.warm', { sessionId }, 60_000)
   }, [sessionId])
   useEffect(() => layout.subscribe(setDetailsOpen), [])
-  // The services panel's 关于 check caches its outcome; the rail's 服务 dot
-  // (and the plugin panel's entry row, in the narrow posture) mirrors it so a
-  // newer release is visible without opening the panel at all.
-  useEffect(() => {
-    if (typeof chrome === 'undefined' || chrome.storage === undefined) return undefined
-    const read = async (): Promise<void> => {
-      const stored = await chrome.storage.local.get(UPDATE_CHECK_STORAGE_KEY)
-      const cache = stored[UPDATE_CHECK_STORAGE_KEY] as UpdateCheckCache | undefined
-      setUpdateAvailable(cache?.available === true)
-    }
-    void read()
-    const onChanged = (changes: Record<string, chrome.storage.StorageChange>): void => {
-      if (UPDATE_CHECK_STORAGE_KEY in changes) {
-        setUpdateAvailable((changes[UPDATE_CHECK_STORAGE_KEY].newValue as UpdateCheckCache | undefined)?.available === true)
-      }
-    }
-    chrome.storage.onChanged.addListener(onChanged)
-    return () => { chrome.storage.onChanged.removeListener(onChanged) }
-  }, [])
   const active = tabs.find(tab => tab.active)
 
   // ── capability panel wiring (docked dsh conversation slot tree) ──
@@ -3023,7 +2984,6 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
   const openToolDetail = useCallback((detail: ToolDetail): void => {
     setToolDetail(detail)
     setPluginsOpen(false)
-    setServicesOpen(false)
     setAutomationOpen(false)
     layout.openDetails()
   }, [])
@@ -3495,12 +3455,9 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
           onDelete={deleteSession}
           onClearAll={clearAllSessions}
           pluginsOpen={pluginsOpen}
-          servicesOpen={servicesOpen}
           automationOpen={automationOpen}
-          updateAvailable={updateAvailable}
-          onOpenPlugins={() => { setPluginsOpen(true); setServicesOpen(false); setAutomationOpen(false) }}
-          onOpenServices={() => { setServicesOpen(true); setPluginsOpen(false); setAutomationOpen(false) }}
-          onOpenAutomation={() => { setAutomationOpen(true); setPluginsOpen(false); setServicesOpen(false) }}
+          onOpenPlugins={() => { setPluginsOpen(true); setAutomationOpen(false) }}
+          onOpenAutomation={() => { setAutomationOpen(true); setPluginsOpen(false) }}
           settingsMount={renderSlot('sidebar.settings', { wide: false, labeled: true })}
         />
       )}
@@ -3550,12 +3507,10 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
             title={t('shell.rail.userPlugins')}
             onClick={() => {
             // The overlays are exclusive: opening the plugin panel folds the
-            // tool-details pane, the automation panel and the services panel
-            // away (and vice versa, see openToolDetail and the rail rows).
-            // Update news lives on the services panel (its entry row carries
-            // the dot).
+            // tool-details pane and the automation panel away (and vice
+            // versa, see openToolDetail and the rail rows). Update news
+            // dots the settings trigger (settings-root reads the cache).
               if (!pluginsOpen) layout.closeDetails()
-              setServicesOpen(false)
               setAutomationOpen(false)
               setPluginsOpen(next => !next)
             }}
@@ -3570,7 +3525,6 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
             title={t('shell.rail.automation')}
             onClick={() => {
               if (!automationOpen) layout.closeDetails()
-              setServicesOpen(false)
               setPluginsOpen(false)
               setAutomationOpen(next => !next)
             }}
@@ -3626,12 +3580,11 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
               </div>
             )}
           </div>
-          {(detailsOpen || pluginsOpen || servicesOpen || automationOpen) && (pluginsOpen || servicesOpen || automationOpen
+          {(detailsOpen || pluginsOpen || automationOpen) && (pluginsOpen || automationOpen
             ? (
-            // Full-bleed overlay: the plugin / automation / services panel
-            // fills the whole SidePanel window the way the settings sheet
-            // does, instead of squeezing its cards into the 340px details
-            // aside.
+            // Full-bleed overlay: the plugin / automation panel fills the
+            // whole SidePanel window the way the settings sheet does, instead
+            // of squeezing its cards into the 340px details aside.
               <div className="dshx-up-overlay">
                 {pluginsOpen
                   ? (
@@ -3639,19 +3592,15 @@ function ExtensionShell({ renderSlot }: ExtensionShellProps): JSX.Element {
                       sessionId={sessionId}
                       sendPrompt={sendPrompt}
                       onClose={() => { setPluginsOpen(false) }}
-                      onOpenServices={() => { setPluginsOpen(false); setServicesOpen(true); setAutomationOpen(false) }}
-                      updateAvailable={updateAvailable}
                     />
                   )
-                  : servicesOpen
-                    ? <ServicesPanel onClose={() => { setServicesOpen(false) }} />
-                    : (
-                      <AutomationPanel
-                        onClose={() => { setAutomationOpen(false) }}
-                        sessionId={sessionId}
-                        ensureSession={ensureCommandSession}
-                      />
-                    )}
+                  : (
+                    <AutomationPanel
+                      onClose={() => { setAutomationOpen(false) }}
+                      sessionId={sessionId}
+                      ensureSession={ensureCommandSession}
+                    />
+                  )}
               </div>
             )
             : (

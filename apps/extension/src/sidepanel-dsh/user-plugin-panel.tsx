@@ -41,7 +41,7 @@ import { Switch } from '@appica/ui-react/switch'
 import { Textarea } from '@appica/ui-react/textarea'
 import { rpc } from './rpc-client.ts'
 import type { RpcOutcome } from './rpc-client.ts'
-import { ChevronRightIcon, CloseIcon } from './icons.tsx'
+import { CloseIcon } from './icons.tsx'
 import { shellT, useShellT } from './locales/index.ts'
 import type { ShellLocaleKey } from './locales/index.ts'
 
@@ -148,10 +148,6 @@ export interface UserPluginPanelProps {
   sendPrompt: (text: string) => void
   /** Close the panel (the aside close button). */
   onClose: () => void
-  /** Open the sibling「服务」panel (the bottom entry row). */
-  onOpenServices: () => void
-  /** A newer release exists (cached by the services panel's 关于 check) — dots the entry row. */
-  updateAvailable?: boolean | undefined
   /** RPC carrier; defaults to the module-level singleton, injectable for tests. */
   rpc?: PluginRpc
 }
@@ -161,7 +157,7 @@ export interface UserPluginPanelProps {
  * it while open, and applies toggle/remove results locally.
  */
 export function UserPluginPanel({
-  sessionId, sendPrompt, onClose, onOpenServices, updateAvailable,
+  sessionId, sendPrompt, onClose,
   rpc: callRpc = rpc,
 }: UserPluginPanelProps): JSX.Element {
   const t = useShellT()
@@ -760,23 +756,6 @@ export function UserPluginPanel({
               </div>
             </section>
           )}
-          {/* Services entry row: the account/credentials/MCP/scheduled-tasks/
-              About cards live in the sibling「服务」panel — the full-page rail
-              opens it directly; this row is the narrow side panel's only
-              route (no rail, no extra header button). */}
-          <section className="dshx-up-section">
-            <button
-              type="button"
-              className="dshx-up-servicerow"
-              aria-label={updateAvailable === true ? t('plugins.servicesOpenUpdateLabel') : t('plugins.servicesOpenLabel')}
-              onClick={onOpenServices}
-            >
-              <span className="dshx-up-itemtitle">{t('plugins.servicesTitle')}</span>
-              {updateAvailable === true && <span className="dshx-updot" aria-hidden="true" />}
-              <ChevronRightIcon size={14} />
-            </button>
-            <div className="dshx-up-desc">{t('plugins.servicesDesc')}</div>
-          </section>
         </div>
       </div>
     </div>
