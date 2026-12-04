@@ -20,12 +20,17 @@ import { decodeTo16k } from './asr-run.ts'
 import { FileProgressTracker } from './progress.ts'
 import { deleteTransformersModelFromCache, hasTransformersModelInCache, isTransformersModelId } from './tjs-cache.ts'
 import {
+  aiWorkerBusy,
+  aiWorkerLive,
+  aiWorkerMemoryInWorker,
   asrSelfTestInWorker,
   captionSelfTestInWorker,
   decisionSelfTestInWorker,
   embedSelfTestInWorker,
   generateSelfTestInWorker,
   ocrSelfTestInWorker,
+  recycleAiWorker,
+  unloadAllInWorker,
   unloadModelInWorker,
   warmAsrInWorker,
   warmCaptionInWorker,
@@ -33,8 +38,10 @@ import {
   warmEmbedInWorker,
   warmGenerateInWorker,
 } from './worker-bridge.ts'
+import { planEvictions } from './memory-policy.ts'
+import type { EvictionDecision, MemoryPolicyConfig } from './memory-policy.ts'
 import { AiLocalError } from './types.ts'
-import type { AiLocalStateFile, AiLocalUsageEntry, AiLocalUsageFile, DeviceProbe, ModelDownloadProgress, ModelEntryState, WebGpuTier } from './types.ts'
+import type { AiLocalCapability, AiLocalMemoryRow, AiLocalMemoryView, AiLocalStateFile, AiLocalUsageEntry, AiLocalUsageFile, AiLocalWorkerMemoryStatus, DeviceProbe, ModelDownloadProgress, ModelEntryState, WebGpuTier } from './types.ts'
 
 /**
  * The narrow filesystem face the manager needs — the same structural subset
@@ -69,6 +76,66 @@ const SPEC_BY_ID: Record<string, typeof OCR_PPOCR_MOBILE_SPEC> = {
 
 /** How long one device probe answer stays authoritative. */
 const PROBE_TTL_MS = 10_000
+
+/** Default idle span before the watchdog unloads a warm model (ms). */
+const DEFAULT_IDLE_UNLOAD_MS = 300_000
+
+/**
+ * Default total resident weight budget (1.5 GiB): the int8 decision stack
+ * (~947 MB) plus the generation model (~581 MB) fit with ~80 MB of slack;
+ * anything warmer on top forces the oldest-use stack out.
+ */
+const DEFAULT_RESIDENT_BUDGET_BYTES = 1_536 * 1024 * 1024
+
+/** Default watchdog sweep interval (ms). */
+const DEFAULT_CHECK_INTERVAL_MS = 30_000
+
+/**
+ * The memory watchdog's seams and enforced limits. The limits are module
+ * config (cordis.yml); `statusFn` exists so tests drive eviction without a
+ * live AI worker.
+ */
+export interface AiLocalWatchdogOptions {
+  /** Idle span before a warm model unloads (ms, min 30 000; default 300 000). */
+  idleUnloadMs?: number
+  /** Total resident weight budget (bytes, min 256 MiB; default 1.5 GiB). */
+  residentBudgetBytes?: number
+  /** Sweep interval (ms, min 10 000; default 30 000). */
+  checkIntervalMs?: number
+  /** The worker residency source; default reads the live worker's ledger. */
+  statusFn?: () => Promise<AiLocalWorkerMemoryStatus | undefined>
+}
+
+/** Whether a value is a well-formed worker memory status (structured-clone wire). */
+function isWorkerMemoryStatus(value: unknown): value is AiLocalWorkerMemoryStatus {
+  if (value === null || typeof value !== 'object') return false
+  const candidate = value as { bootAt?: unknown; now?: unknown; models?: unknown }
+  return typeof candidate.bootAt === 'number' && typeof candidate.now === 'number' && Array.isArray(candidate.models)
+}
+
+/** Read the live AI worker's residency ledger; `undefined` when none is up. */
+async function liveWorkerMemoryStatus(): Promise<AiLocalWorkerMemoryStatus | undefined> {
+  const status = await aiWorkerMemoryInWorker()
+  return isWorkerMemoryStatus(status) ? status : undefined
+}
+
+/** Validate the enforced limits (misconfiguration fails loud at mount). */
+function assertWatchdogPolicy(policy: MemoryPolicyConfig): void {
+  if (!Number.isInteger(policy.idleUnloadMs) || policy.idleUnloadMs < 30_000) {
+    throw new AiLocalError(`空闲卸载阈值 ${String(policy.idleUnloadMs)}ms 低于 30000ms 下限`, 'AI_LOCAL_WATCHDOG_INVALID')
+  }
+  if (!Number.isInteger(policy.residentBudgetBytes) || policy.residentBudgetBytes < 256 * 1024 * 1024) {
+    throw new AiLocalError(`驻留预算 ${String(policy.residentBudgetBytes)}B 低于 256MiB 下限`, 'AI_LOCAL_WATCHDOG_INVALID')
+  }
+  if (!Number.isInteger(policy.checkIntervalMs) || policy.checkIntervalMs < 10_000) {
+    throw new AiLocalError(`看门狗轮询间隔 ${String(policy.checkIntervalMs)}ms 低于 10000ms 下限`, 'AI_LOCAL_WATCHDOG_INVALID')
+  }
+}
+
+/** Fold a catalog task family onto the usage ledger's capability names. */
+function capabilityOfTask(task: AiLocalModelSpec['task']): AiLocalCapability {
+  return task === 'embedding' ? 'embed' : task
+}
 
 /** One catalog row as the UI/RPC sees it (spec + live state + gating). */
 export interface AiLocalCatalogEntryView {
@@ -110,6 +177,8 @@ export class AiLocalManager extends Service {
   private readonly specs: readonly AiLocalModelSpec[]
   private readonly bytesStore: ModelBytesStore
   private readonly cacheInspector: TransformersCacheInspector
+  private readonly policy: MemoryPolicyConfig
+  private readonly statusFn: () => Promise<AiLocalWorkerMemoryStatus | undefined>
   private probeCache: { at: number; probe: DeviceProbe } | undefined
   private installs: Map<string, Promise<number>> = new Map()
   private activeProgress: Map<string, ModelDownloadProgress> = new Map()
@@ -124,6 +193,7 @@ export class AiLocalManager extends Service {
     catalog: readonly AiLocalModelSpec[] = AI_LOCAL_CATALOG,
     bytesStore: ModelBytesStore = opfsModelStore(),
     cacheInspector: TransformersCacheInspector = DEFAULT_CACHE_INSPECTOR,
+    watchdog?: AiLocalWatchdogOptions,
   ) {
     // Register as the `aiLocal` service so inject declarations (the api
     // bridge's) can see it; the base removes it with the owning fiber.
@@ -133,6 +203,13 @@ export class AiLocalManager extends Service {
     this.specs = catalog
     this.bytesStore = bytesStore
     this.cacheInspector = cacheInspector
+    this.policy = {
+      idleUnloadMs: watchdog?.idleUnloadMs ?? DEFAULT_IDLE_UNLOAD_MS,
+      residentBudgetBytes: watchdog?.residentBudgetBytes ?? DEFAULT_RESIDENT_BUDGET_BYTES,
+      checkIntervalMs: watchdog?.checkIntervalMs ?? DEFAULT_CHECK_INTERVAL_MS,
+    }
+    assertWatchdogPolicy(this.policy)
+    this.statusFn = watchdog?.statusFn ?? liveWorkerMemoryStatus
     assertCatalogWithinBudget(catalog)
   }
 
@@ -564,6 +641,99 @@ export class AiLocalManager extends Service {
     }
     this.readyIds.delete(id)
     return { ok: true }
+  }
+
+  /**
+   * Start the memory watchdog: every `checkIntervalMs` it reads the worker's
+   * residency ledger and unloads idle-over / budget-breaking stacks. The
+   * returned disposer stops the sweep (the mount effect owns it).
+   */
+  startMemoryWatchdog(): () => void {
+    const timer = setInterval(() => {
+      void this.evictOnce().catch(() => undefined)
+    }, this.policy.checkIntervalMs)
+    return () => { clearInterval(timer) }
+  }
+
+  /**
+   * Run one eviction sweep: unload every resident stack idle past
+   * `idleUnloadMs`, then keep evicting least-recently-used stacks until the
+   * weight estimate fits `residentBudgetBytes`. In-flight installs are never
+   * evicted. Every eviction lands in the usage ledger so the card explains
+   * why a model went cold.
+   * @param now - the sweep's epoch ms (injectable for tests).
+   * @returns the executed unload plan.
+   */
+  async evictOnce(now = Date.now()): Promise<{ evicted: EvictionDecision[] }> {
+    const status = await this.statusFn()
+    if (status === undefined) return { evicted: [] }
+    const installing = new Set(this.installs.keys())
+    const candidates = status.models.filter(model => !installing.has(model.modelId))
+    const plan = planEvictions(candidates, this.policy, now)
+    for (const decision of plan) {
+      await unloadModelInWorker(decision.modelId)
+      const spec = this.specs.find(entry => entry.id === decision.modelId)
+      if (spec !== undefined) {
+        await this.recordUsage({
+          capability: capabilityOfTask(spec.task),
+          model: decision.modelId,
+          durationMs: 0,
+          detail: decision.reason === 'idle' ? '内存回收：空闲超时自动卸载' : '内存回收：超出驻留预算',
+        }).catch(() => undefined)
+      }
+    }
+    return { evicted: plan }
+  }
+
+  /**
+   * The residency view the services card's memory section renders: every
+   * concrete model row joined with its live residency, against the enforced
+   * budget. `undefined` worker simply reads as nothing resident.
+   */
+  async memory(): Promise<AiLocalMemoryView> {
+    const status = await this.statusFn()
+    const residentBy = new Map((status?.models ?? []).map(model => [model.modelId, model]))
+    const models: AiLocalMemoryRow[] = []
+    for (const spec of this.specs) {
+      if (spec.planned) continue
+      const entry = residentBy.get(spec.id)
+      models.push({
+        id: spec.id,
+        label: spec.label,
+        task: spec.task,
+        resident: entry !== undefined,
+        bytes: entry?.bytes ?? 0,
+        ...(entry?.loadedAt === undefined ? {} : { loadedAt: entry.loadedAt }),
+        ...(entry?.lastUsedAt === undefined ? {} : { lastUsedAt: entry.lastUsedAt }),
+      })
+    }
+    return {
+      budgetBytes: this.policy.residentBudgetBytes,
+      idleUnloadMs: this.policy.idleUnloadMs,
+      totalResidentBytes: models.reduce((sum, row) => sum + row.bytes, 0),
+      ...(status === undefined ? {} : { workerBootAt: status.bootAt }),
+      models,
+    }
+  }
+
+  /**
+   * Manual full release (the card's 立即释放 button): sweep every resident
+   * stack, then — when no call is in flight — recycle the worker itself,
+   * the one step that instantly frees every WASM heap and WebGPU buffer.
+   * `recycled` is honest about what happened: no live worker or a busy one
+   * means nothing was terminated. A busy worker is left running; its
+   * in-flight inference finishes first and the next sweep reclaims.
+   */
+  async releaseAllMemory(): Promise<{ ok: boolean; recycled: boolean }> {
+    if (!aiWorkerLive()) return { ok: true, recycled: false }
+    try {
+      await unloadAllInWorker()
+    } catch {
+      // Best-effort sweep; the recycle below is the authoritative reclaim.
+    }
+    if (aiWorkerBusy()) return { ok: true, recycled: false }
+    recycleAiWorker()
+    return { ok: true, recycled: true }
   }
 
   /** Sync the in-memory ready set from the persisted state file. */

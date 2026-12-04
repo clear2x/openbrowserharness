@@ -27,9 +27,10 @@ ort.env.wasm.numThreads = 1
  * so a fresh install is picked up on the next load.
  */
 const DECISION_MODEL_IDS = ['decision-laya-mm-int8', 'decision-laya-mm'] as const
-let resolvedDir: string[] | undefined
+type DecisionModelId = (typeof DECISION_MODEL_IDS)[number]
+let resolvedDir: DecisionModelId[] | undefined
 
-async function resolveModelDir(): Promise<string[]> {
+async function resolveModelDir(): Promise<DecisionModelId[]> {
   if (resolvedDir !== undefined) return resolvedDir
   const store = opfsModelStore()
   for (const id of DECISION_MODEL_IDS) {
@@ -252,11 +253,35 @@ export async function runDecisionChoice(stateText: string, instruction: string, 
   }
 }
 
-/** Release the session and tokenizer inside the worker (resetting the dir resolution). */
-export function unloadDecisionStack(): void {
+/**
+ * The install row whose stack is currently resolved (int8 wins when both are
+ * installed), or `undefined` before the first load and after an unload —
+ * the worker's residency accounting credits the resident weights to this row.
+ */
+export function resolvedDecisionModelId(): DecisionModelId | undefined {
+  return resolvedDir?.[0]
+}
+
+/**
+ * Release the session and tokenizer inside the worker (resetting the dir
+ * resolution). `release()` frees the WASM heap copies the ~1GB byte array
+ * fed session creation; dropping the JS reference alone left that heap to
+ * GC, which on this artifact size never promptly ran. A run still holding
+ * the old session keeps its own reference and just fails that one call.
+ */
+export async function unloadDecisionStack(): Promise<void> {
+  const old = session
   session = undefined
   layaTok = undefined
   resolvedDir = undefined
+  if (old !== undefined) {
+    try {
+      await old.release()
+    } catch {
+      // The wasm runtime may already have torn the session down (crashed
+      // mid-run); the references are dropped either way.
+    }
+  }
 }
 
 /**

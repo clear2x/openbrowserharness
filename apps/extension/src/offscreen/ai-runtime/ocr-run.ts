@@ -113,3 +113,16 @@ export async function runOcr(pixels: Uint8ClampedArray, width: number, height: n
   }
   return { lines, boxes: boxes.length }
 }
+
+/** Release both OCR sessions and the dictionary inside the worker. */
+export function unloadOcrSessions(): void {
+  const det = detSession
+  const rec = recSession
+  detSession = undefined
+  recSession = undefined
+  dictionary = undefined
+  // release() frees the wasm heap copies the session-creation byte arrays
+  // fed; a frame mid-run keeps its own session reference and just fails.
+  det?.release().catch(() => undefined)
+  rec?.release().catch(() => undefined)
+}

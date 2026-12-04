@@ -65,6 +65,22 @@ interface UsageEntry {
   selfTest?: boolean
 }
 
+/** One model's residency row (`aiLocal.memory`). */
+interface MemoryRow {
+  id: string
+  resident: boolean
+  bytes: number
+  lastUsedAt?: number
+}
+
+/** The whole `aiLocal.memory` value. */
+interface MemoryView {
+  budgetBytes: number
+  idleUnloadMs: number
+  totalResidentBytes: number
+  models: MemoryRow[]
+}
+
 /** Inline self-test feedback for one model row. */
 interface VerifyOutcome {
   ok: boolean
@@ -77,6 +93,8 @@ const CAPABILITY_LABEL_KEYS: Record<string, ShellLocaleKey> = {
   caption: 'aiLocal.capability.caption',
   asr: 'aiLocal.capability.asr',
   embed: 'aiLocal.capability.embed',
+  decision: 'aiLocal.capability.decision',
+  chat: 'aiLocal.capability.chat',
 }
 
 /** Dictionary keys for the WebGPU tier. */
@@ -124,6 +142,9 @@ export function AiLocalCard(): JSX.Element {
   /** Per-row latest self-test verdict. */
   const [verifyOutcomes, setVerifyOutcomes] = useState<Record<string, VerifyOutcome>>({})
   const [usage, setUsage] = useState<UsageEntry[]>([])
+  const [memory, setMemory] = useState<MemoryView | null>(null)
+  const [releasingMemory, setReleasingMemory] = useState(false)
+  const [memoryReleased, setMemoryReleased] = useState('')
   const mounted = useRef(true)
 
   useEffect(() => {
@@ -146,7 +167,26 @@ export function AiLocalCard(): JSX.Element {
       const value = usageOutcome.value as { entries?: UsageEntry[] } | undefined
       setUsage(Array.isArray(value?.entries) ? value.entries : [])
     }
+    const memoryOutcome = await rpc('aiLocal.memory', {}, 15_000)
+    if (!mounted.current) return
+    if (memoryOutcome.ok) setMemory((memoryOutcome.value ?? null) as MemoryView | null)
   }, [])
+
+  /** Manual full release: sweep every resident stack, then recycle the worker. */
+  const releaseAllMemory = useCallback(async (): Promise<void> => {
+    setReleasingMemory(true)
+    setMemoryReleased('')
+    const outcome = await rpc('aiLocal.releaseMemory', {}, 150_000)
+    if (!mounted.current) return
+    if (outcome.ok) {
+      setMemoryReleased(shellT()('aiLocal.memoryReleased'))
+    } else {
+      const reason = outcome.error?.message ?? shellT()('aiLocal.memoryReleaseFailed')
+      setMemoryReleased(`${shellT()('aiLocal.memoryReleaseFailed')}：${reason.slice(0, 120)}`)
+    }
+    setReleasingMemory(false)
+    await refresh()
+  }, [refresh])
 
   /**
    * Install one model and surface every failure on the row. Live transfer
@@ -349,6 +389,42 @@ export function AiLocalCard(): JSX.Element {
           })}
         </div>
       )}
+      {memory !== null && (
+        <div className="dshx-ailocal-mem">
+          <div className="dshx-ailocal-memhead">
+            <span className="dshx-ailocal-usagetitle">{t('aiLocal.memoryTitle')}</span>
+            <button
+              type="button"
+              className="dshx-up-portbtn dshx-ailocal-btn"
+              disabled={releasingMemory}
+              onClick={() => { void releaseAllMemory() }}
+            >{releasingMemory ? t('aiLocal.memoryReleasing') : t('aiLocal.memoryRelease')}</button>
+          </div>
+          <div className="dshx-up-hint">
+            {t('aiLocal.memoryLine', {
+              resident: mbLabel(memory.totalResidentBytes),
+              budget: mbLabel(memory.budgetBytes),
+              minutes: String(Math.max(1, Math.round(memory.idleUnloadMs / 60_000))),
+            })}
+          </div>
+          {memoryReleased !== '' && <div className="dshx-ailocal-verify is-ok">{memoryReleased}</div>}
+          {memory.models.filter(row => row.resident).map((row) => {
+            const labelKey = AI_LOCAL_LABEL_KEYS[row.id]
+            const idleMs = row.lastUsedAt !== undefined ? Date.now() - row.lastUsedAt : undefined
+            const idleText = idleMs === undefined
+              ? ''
+              : idleMs < 60_000
+                ? ` · ${t('aiLocal.memoryJustUsed')}`
+                : ` · ${t('aiLocal.memoryIdleFor', { minutes: String(Math.floor(idleMs / 60_000)) })}`
+            return (
+              <div key={row.id} className="dshx-ailocal-memrow">
+                <span>{labelKey === undefined ? row.id : t(labelKey)}</span>
+                <span className="dshx-ailocal-size">{mbLabel(row.bytes)} · {t('aiLocal.memoryResident')}{idleText}</span>
+              </div>
+            )
+          })}
+        </div>
+      )}
       {usage.length > 0 && (
         <div className="dshx-up-hint dshx-ailocal-usage">
           <div className="dshx-ailocal-usagetitle">{t('aiLocal.recentTitle')}</div>
@@ -401,4 +477,7 @@ export const AI_LOCAL_CARD_CSS = `
 .dshx-ailocal-verify.is-err{color:var(--dsw-alias-state-error-primary,#dc2626)}
 .dshx-ailocal-usage{padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
 .dshx-ailocal-usagetitle{font-weight:500;color:var(--dsw-alias-label-secondary,#666);margin-bottom:2px}
+.dshx-ailocal-mem{display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
+.dshx-ailocal-memhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dshx-ailocal-memrow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--dsw-alias-label-secondary,#666)}
 `

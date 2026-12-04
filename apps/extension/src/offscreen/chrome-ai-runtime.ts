@@ -9,10 +9,26 @@
  * @module chrome-ai-runtime
  */
 import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
 import { AiLocalManager } from './ai-runtime/manager.ts'
+import type { AiLocalWatchdogOptions } from './ai-runtime/manager.ts'
 
-/** This module carries no config today. */
-export interface Config {}
+/** Plugin config: the memory watchdog's enforced limits. */
+export interface Config {
+  /** Idle span before the watchdog unloads a warm model (ms, default 300000). */
+  idleUnloadMs?: number
+  /** Total resident weight budget the watchdog enforces by LRU eviction (bytes, default 1610612736). */
+  residentBudgetBytes?: number
+  /** Watchdog sweep interval (ms, default 30000). */
+  evictionIntervalMs?: number
+}
+
+/** Schemastery config with defaults; limits are validated again in the manager. */
+export const Config: z<Config> = z.object({
+  idleUnloadMs: z.number().min(30_000).default(300_000),
+  residentBudgetBytes: z.number().min(268_435_456).default(1_610_612_736),
+  evictionIntervalMs: z.number().min(10_000).default(30_000),
+})
 
 /** The module reads the OPFS fs seam for the lifecycle state file. */
 export const inject = ['fs'] as const
@@ -21,14 +37,17 @@ export const inject = ['fs'] as const
  * Mount the manager on the context. Catalog validation runs here, so a
  * size-budget violation fails the composition loudly at boot.
  * @param ctx - the cordis context.
- * @param _config - unused config.
+ * @param config - the memory watchdog's enforced limits.
  */
-export function apply(ctx: Context, _config: Config): void {
-  void _config
-  // The Service base registers the instance as the `aiLocal` service (the
-  // api bridge's inject declaration sees it); `ctx.fs` satisfies the
-  // manager's narrow face structurally, so no cast bridges the type planes.
-  const manager = new AiLocalManager(ctx, ctx.fs)
+export function apply(ctx: Context, config: Config): void {
+  // exactOptionalPropertyTypes: an absent config key must not become an
+  // explicit `undefined` on the options object.
+  const watchdog: AiLocalWatchdogOptions = {
+    ...(config.idleUnloadMs === undefined ? {} : { idleUnloadMs: config.idleUnloadMs }),
+    ...(config.residentBudgetBytes === undefined ? {} : { residentBudgetBytes: config.residentBudgetBytes }),
+    ...(config.evictionIntervalMs === undefined ? {} : { checkIntervalMs: config.evictionIntervalMs }),
+  }
+  const manager = new AiLocalManager(ctx, ctx.fs, undefined, undefined, undefined, undefined, watchdog)
   // Reconcile disk/cache truth and probe WebGPU once at boot so the dynamic
   // system-prompt context knows which local models are already ready before
   // the user ever opens the services panel.
@@ -36,6 +55,9 @@ export function apply(ctx: Context, _config: Config): void {
     void manager.catalog({ reconcile: true }).catch(() => undefined)
     return () => undefined
   }, 'ai-local boot reconcile')
+  // The residency watchdog lives with the manager's fiber: idle and
+  // budget-breaking stacks unload for as long as the module is active.
+  ctx.effect(() => manager.startMemoryWatchdog(), 'ai-local memory watchdog')
 }
 
 declare module '@deepseek-ai/cordis' {

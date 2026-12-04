@@ -1,0 +1,19 @@
+# Bilingual-pair consistency record for 2026-12-04-ai-worker-residency-watchdog.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-04-ai-worker-residency-watchdog.md
+/agent-note-ai-worker-residency-watchdog-and-the-shared-worker-timeout-guard:
+  en: 41e60f71f853a7b4
+  zh: ca90f1e5ac6152b7
+/agent-note-ai-worker-residency-watchdog-and-the-shared-worker-timeout-guard/problem:
+  en: 5d76d792a9fa8c72
+  zh: 6c348b23b8893475
+/agent-note-ai-worker-residency-watchdog-and-the-shared-worker-timeout-guard/decision:
+  en: bf65bbbc1392b50f
+  zh: 61918fa6141d5a3a
+/agent-note-ai-worker-residency-watchdog-and-the-shared-worker-timeout-guard/consequences:
+  en: 4cd50c40beb9d1d0
+  zh: f0063c086ac36310
+/agent-note-ai-worker-residency-watchdog-and-the-shared-worker-timeout-guard/alternatives-considered:
+  en: c02314492c3ec573
+  zh: 58ce081277faa259

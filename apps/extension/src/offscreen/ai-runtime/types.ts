@@ -26,6 +26,7 @@ export type AiLocalErrorCode =
   | 'AI_LOCAL_MODEL_UNKNOWN'
   | 'AI_LOCAL_MODEL_UNAVAILABLE'
   | 'AI_LOCAL_STATE_IO'
+  | 'AI_LOCAL_WATCHDOG_INVALID'
 
 /**
  * The WebGPU tier of the host machine. `software` is Chromium's fallback
@@ -111,4 +112,58 @@ export interface AiLocalUsageEntry {
 export interface AiLocalUsageFile {
   version: 1
   entries: AiLocalUsageEntry[]
+}
+
+/** One model's residency row inside the AI worker (the `memoryStatus` reply). */
+export interface AiLocalWorkerResident {
+  /** The catalog id whose stack is resident (the decision rows resolve to one). */
+  modelId: string
+  /** Estimated resident weight bytes (the catalog's declared size). */
+  bytes: number
+  /** Epoch ms the stack became resident (its last warm). */
+  loadedAt: number
+  /** Epoch ms of the latest request that touched the stack. */
+  lastUsedAt: number
+}
+
+/** The AI worker's residency snapshot, read by the manager's memory watchdog. */
+export interface AiLocalWorkerMemoryStatus {
+  /** Epoch ms the worker booted (worker-recycle detection). */
+  bootAt: number
+  /** Epoch ms of the snapshot. */
+  now: number
+  /** One row per resident model stack. */
+  models: AiLocalWorkerResident[]
+}
+
+/** Why the memory watchdog unloaded one model. */
+export type AiLocalEvictionReason = 'idle' | 'budget'
+
+/** One catalog row's inference task family (structurally the catalog's `AiLocalTask`). */
+export type AiLocalModelTask = 'embedding' | 'ocr' | 'caption' | 'asr' | 'decision' | 'chat'
+
+/** One resident model as the services card's memory section sees it. */
+export interface AiLocalMemoryRow {
+  id: string
+  label: string
+  task: AiLocalModelTask
+  /** `true` when the stack is warm in the AI worker right now. */
+  resident: boolean
+  /** Resident weight bytes (0 when not resident). */
+  bytes: number
+  loadedAt?: number
+  lastUsedAt?: number
+}
+
+/** The `aiLocal.memory` answer: residency vs the enforced budget. */
+export interface AiLocalMemoryView {
+  /** The total resident weight budget the watchdog enforces (bytes). */
+  budgetBytes: number
+  /** Residency past this idle span is unloaded automatically (ms). */
+  idleUnloadMs: number
+  /** Sum of resident weight estimates (bytes). */
+  totalResidentBytes: number
+  /** Epoch ms the AI worker booted (absent when no worker is live). */
+  workerBootAt?: number
+  models: AiLocalMemoryRow[]
 }

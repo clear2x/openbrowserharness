@@ -3988,6 +3988,20 @@ export function apply(ctx: Context, _config: Config): void {
       return Promise.resolve(svc.usage())
     },
 
+    // 模型驻留内存面：AI worker 的驻留账本对照看门狗预算（面板内存区）。
+    'aiLocal.memory': () => {
+      const svc = aiLocalOf(ctx)
+      if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })
+      return Promise.resolve(svc.memory())
+    },
+
+    // 手动全部释放：清空驻留栈并回收 AI worker（无在飞请求时）。
+    'aiLocal.releaseMemory': () => {
+      const svc = aiLocalOf(ctx)
+      if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })
+      return Promise.resolve(svc.releaseAllMemory())
+    },
+
     'aiLocal.selfTest': (payload) => {
       const svc = aiLocalOf(ctx)
       if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })

@@ -125,4 +125,63 @@ describe('AiLocalCard', () => {
       expect(vi.mocked(rpc)).toHaveBeenCalledWith('aiLocal.catalog', { reconcile: true }, 15_000)
     })
   })
+
+  it('renders the residency section and releases all memory on demand', async () => {
+    vi.mocked(rpc).mockImplementation((method: string) => {
+      if (method === 'aiLocal.catalog') {
+        return Promise.resolve({
+          ok: true,
+          value: {
+            device: { webgpu: 'real', geminiNano: 'unsupported', at: 1 },
+            models: [
+              {
+                id: 'decision-laya-mm-int8',
+                label: 'Laya 决策 (mmBERT·int8)',
+                purposeZh: '哨兵决策',
+                declaredBytes: 947_262_561,
+                minDevice: 'any',
+                planned: false,
+                state: 'ready',
+              },
+            ],
+          },
+        })
+      }
+      if (method === 'aiLocal.usage') {
+        return Promise.resolve({ ok: true, value: { entries: [] } })
+      }
+      if (method === 'aiLocal.memory') {
+        return Promise.resolve({
+          ok: true,
+          value: {
+            budgetBytes: 1_610_612_736,
+            idleUnloadMs: 300_000,
+            totalResidentBytes: 947_262_561,
+            workerBootAt: Date.now(),
+            models: [
+              { id: 'decision-laya-mm-int8', resident: true, bytes: 947_262_561, lastUsedAt: Date.now() },
+              { id: 'embed-e5-small', resident: false, bytes: 0 },
+            ],
+          },
+        })
+      }
+      if (method === 'aiLocal.releaseMemory') {
+        return Promise.resolve({ ok: true, value: { ok: true, recycled: true } })
+      }
+      return Promise.resolve({ ok: false, error: { message: 'unexpected' } })
+    })
+
+    const { container } = render(<AiLocalCard />)
+    expect(await screen.findByText(/驻留 903MB \/ 预算 1536MB/)).toBeDefined()
+    // The resident decision row shows its size and freshness; the idle row is hidden.
+    expect(container.textContent).toContain('Laya 决策 (mmBERT·int8)')
+    expect(container.textContent).toContain('驻留中')
+    expect(container.textContent).not.toContain('multilingual-e5-small')
+
+    fireEvent.click(screen.getByRole('button', { name: '全部释放' }))
+    await waitFor(() => {
+      expect(vi.mocked(rpc)).toHaveBeenCalledWith('aiLocal.releaseMemory', {}, 150_000)
+    })
+    expect(await screen.findByText('已全部释放')).toBeDefined()
+  })
 })

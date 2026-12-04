@@ -103,4 +103,50 @@ describe('every other request', () => {
     await bridge.unloadModelInWorker('embed-e5-small')
     expect(created).toHaveLength(0)
   })
+
+  it('keeps a shared worker alive when one call times out while another is still pending', async () => {
+    const ocr = bridge.ocrInWorker(new Uint8ClampedArray(4), 1, 1)
+    const warm = bridge.warmEmbedInWorker()
+    const ocrRejected = expect(ocr).rejects.toThrow('AI worker 请求超时（ocr，180s）')
+
+    // The OCR budget elapses while the warm-up is still in flight: the
+    // worker must survive it (killing it wipes every warm model). The retry
+    // re-queues onto the same worker and burns its second 180s budget.
+    await vi.advanceTimersByTimeAsync(361_000)
+    await ocrRejected
+    expect(created).toHaveLength(1)
+    expect(created[0]?.terminate).not.toHaveBeenCalled()
+
+    deliver({ id: 2, ok: true, result: { warmed: true } })
+    await expect(warm).resolves.toEqual({ warmed: true })
+    expect(created).toHaveLength(1)
+  })
+
+  it('still discards and retries on a fresh worker when the timed-out call was the only one', async () => {
+    const pending = bridge.embedSelfTestInWorker('a', 'b')
+    const rejected = expect(pending).rejects.toThrow('AI worker 请求超时（embedSelfTest，240s）')
+    // Attempt 1 fires at 240s and discards the wedged worker; attempt 2
+    // spends its own 240s budget on the fresh one.
+    await vi.advanceTimersByTimeAsync(481_000)
+    await rejected
+    expect(created).toHaveLength(2)
+    expect(created[0]?.terminate).toHaveBeenCalledTimes(1)
+    expect(created[1]?.terminate).toHaveBeenCalledTimes(1)
+  })
+
+  it('answers residency reads without spawning a worker and recycles on demand', async () => {
+    await expect(bridge.aiWorkerMemoryInWorker()).resolves.toBeUndefined()
+    await expect(bridge.unloadAllInWorker()).resolves.toBeUndefined()
+    expect(bridge.aiWorkerBusy()).toBe(false)
+    expect(created).toHaveLength(0)
+
+    const pending = bridge.embedInWorker('q', ['p'])
+    expect(bridge.aiWorkerBusy()).toBe(true)
+    deliver({ id: 1, ok: true, result: { query: [], passages: [], dim: 2 } })
+    await expect(pending).resolves.toEqual({ query: [], passages: [], dim: 2 })
+    expect(bridge.aiWorkerBusy()).toBe(false)
+
+    bridge.recycleAiWorker()
+    expect(created[0]?.terminate).toHaveBeenCalledTimes(1)
+  })
 })

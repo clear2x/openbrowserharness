@@ -107,8 +107,24 @@ export class ModelDownloadError extends Error {
 }
 
 /**
+ * One streaming file sink: the transfer drains chunks straight into it so a
+ * multi-hundred-MB artifact never accumulates as a JS array plus a merged
+ * copy (the load-time double residency the int8 decision row used to pay).
+ */
+export interface ModelStreamWriter {
+  /** Append one chunk. */
+  write(chunk: Uint8Array): Promise<void>
+  /** Commit the written bytes; resolves the written byte total. */
+  close(): Promise<number>
+  /** Discard everything written (failed or size-mismatched transfer). */
+  abort(): Promise<void>
+}
+
+/**
  * The OPFS byte face the store needs — the attachment-store's sink shape,
- * restricted to what the downloader and the OCR pipeline read back.
+ * restricted to what the downloader and the OCR pipeline read back. Stores
+ * may optionally expose a streaming writer; the downloader prefers it and
+ * falls back to accumulate-then-put when absent (test doubles).
  */
 export interface ModelBytesStore {
   /** Write one file (full overwrite). */
@@ -119,6 +135,8 @@ export interface ModelBytesStore {
   exists?(path: string[]): Promise<boolean>
   /** Remove one file if present (no-op when absent). */
   remove?(path: string[]): Promise<void>
+  /** Open one streaming sink for the file (create/overwrite). */
+  writer?(path: string[]): Promise<ModelStreamWriter>
 }
 
 /**
@@ -151,6 +169,38 @@ export function opfsModelStore(): ModelBytesStore {
       // detaches the value from any SharedArrayBuffer-capable buffer type.
       await writable.write(new Uint8Array(data))
       await writable.close()
+    },
+    async writer(path) {
+      const name = path.at(-1)
+      if (name === undefined) throw new Error('model store: empty path')
+      let dir = await rootOf()
+      for (const segment of path.slice(0, -1)) {
+        dir = await dir.getDirectoryHandle(segment, { create: true })
+      }
+      const handle = await dir.getFileHandle(name, { create: true })
+      const writable = await handle.createWritable()
+      let written = 0
+      return {
+        async write(chunk) {
+          const view = new Uint8Array(chunk)
+          await writable.write(view)
+          written += view.byteLength
+        },
+        async close() {
+          await writable.close()
+          return written
+        },
+        async abort() {
+          // abort() discards the temp file so the artifact stays unpublished;
+          // an already-closed swap surfaces as a rejection we can ignore.
+          try {
+            await writable.abort()
+          } catch {
+            // Already closed or the platform rejected the discard; the next
+            // install overwrites the file anyway.
+          }
+        },
+      }
     },
     async get(path) {
       const name = path.at(-1)
@@ -204,16 +254,96 @@ export function opfsModelStore(): ModelBytesStore {
 /** Progress callback: artifact name plus 0–1 fraction (file-granular). */
 export type DownloadProgress = (fileName: string, fraction: number) => void
 
-/**
- * Fetch one artifact with mirror fallback, verifying the byte size. A
- * direct-origin failure (network blocks, geo) silently falls to the mirror;
- * a mirror failure is the reported error.
- */
-async function fetchOne(spec: ModelSpec, file: ModelFileSpec, onProgress: DownloadProgress): Promise<Uint8Array> {
+/** The download URLs for one artifact: absolute path as-is, else origin then mirror, then the extra fallback. */
+function urlsOf(spec: ModelSpec, file: ModelFileSpec): string[] {
   const urls = file.remotePath.startsWith('https://')
     ? [file.remotePath]
     : [spec.origin + file.remotePath, spec.mirrorOrigin + file.remotePath]
   if (file.fallbackUrl !== undefined) urls.push(file.fallbackUrl)
+  return urls
+}
+
+/** Verify the transferred byte total: binaries exact, `.txt` files get a 2KB newline-encoding slack. */
+function assertArtifactSize(file: ModelFileSpec, total: number): void {
+  const slack = file.name.endsWith('.txt') ? 2048 : 0
+  if (Math.abs(total - file.bytes) > slack) {
+    throw new ModelDownloadError(
+      `${file.name} 体积不符：期望 ${String(file.bytes)}B，实得 ${String(total)}B`,
+      'MODEL_SIZE_MISMATCH',
+    )
+  }
+}
+
+/** Drain one response body into the sink, reporting progress as chunks land. */
+async function drainIntoSink(
+  body: ReadableStream<Uint8Array>,
+  file: ModelFileSpec,
+  sink: ModelStreamWriter,
+  onProgress: DownloadProgress,
+): Promise<number> {
+  const reader = body.getReader()
+  let received = 0
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    await sink.write(value)
+    received += value.byteLength
+    onProgress(file.name, Math.min(0.99, received / Math.max(1, file.bytes)))
+  }
+  return received
+}
+
+/**
+ * Stream one artifact straight into the store's writer with mirror fallback,
+ * verifying the byte size. Chunks never accumulate in JS — the peak
+ * footprint is one network chunk plus the store's own buffer, instead of
+ * the full artifact twice. A failed attempt or a size mismatch aborts the
+ * writer (the artifact stays unpublished) before the next URL is tried.
+ */
+async function streamArtifactToStore(
+  spec: ModelSpec,
+  file: ModelFileSpec,
+  writerOf: (path: string[]) => Promise<ModelStreamWriter>,
+  path: string[],
+  onProgress: DownloadProgress,
+): Promise<number> {
+  const urls = urlsOf(spec, file)
+  let lastError = 'no attempt'
+  for (const [attempt, url] of urls.entries()) {
+    const sink = await writerOf(path)
+    try {
+      const response = await fetch(url)
+      if (!response.ok || response.body === null) {
+        lastError = `HTTP ${String(response.status)}`
+        continue
+      }
+      const received = await drainIntoSink(response.body, file, sink, onProgress)
+      assertArtifactSize(file, received)
+      await sink.close()
+      onProgress(file.name, 1)
+      return received
+    } catch (error: unknown) {
+      await sink.abort()
+      if (error instanceof ModelDownloadError) throw error
+      lastError = error instanceof Error ? error.message : String(error)
+      if (attempt === urls.length - 1) {
+        throw new ModelDownloadError(`${file.name} 下载失败（直连与镜像都失败：${lastError}）`, 'MODEL_FETCH_FAILED')
+      }
+    }
+  }
+  throw new ModelDownloadError(`${file.name} 下载失败：${lastError}`, 'MODEL_FETCH_FAILED')
+}
+
+/**
+ * Fetch one artifact with mirror fallback, verifying the byte size. A
+ * direct-origin failure (network blocks, geo) silently falls to the mirror;
+ * a mirror failure is the reported error. The accumulate-and-merge path —
+ * only taken by stores without a writer — holds two full artifact copies in
+ * memory at the end (chunks plus merged), which is why the writer path
+ * above is preferred wherever the store provides one.
+ */
+async function fetchOne(spec: ModelSpec, file: ModelFileSpec, onProgress: DownloadProgress): Promise<Uint8Array> {
+  const urls = urlsOf(spec, file)
   let lastError = 'no attempt'
   for (const [attempt, url] of urls.entries()) {
     try {
@@ -232,17 +362,8 @@ async function fetchOne(spec: ModelSpec, file: ModelFileSpec, onProgress: Downlo
         received += value.byteLength
         onProgress(file.name, Math.min(0.99, received / Math.max(1, file.bytes)))
       }
-      const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0)
-      // Size tolerance: HF may re-encode text files with a trailing newline;
-      // binaries must match exactly. Dictionary files get a 2KB slack.
-      const slack = file.name.endsWith('.txt') ? 2048 : 0
-      if (Math.abs(total - file.bytes) > slack) {
-        throw new ModelDownloadError(
-          `${file.name} 体积不符：期望 ${String(file.bytes)}B，实得 ${String(total)}B`,
-          'MODEL_SIZE_MISMATCH',
-        )
-      }
-      const merged = new Uint8Array(total)
+      assertArtifactSize(file, received)
+      const merged = new Uint8Array(received)
       let offset = 0
       for (const chunk of chunks) {
         merged.set(chunk, offset)
@@ -274,8 +395,17 @@ export async function installModel(spec: ModelSpec, store: ModelBytesStore, onPr
   const dir = [spec.modelId]
   let total = 0
   for (const file of spec.files) {
+    const path = [...dir, file.name]
+    const { writer } = store
+    if (writer !== undefined) {
+      // Streaming path: chunks land in the store as they arrive (no full
+      // artifact in JS memory, ever). The writer is a store method — bind it
+      // so doubles relying on `this` keep working.
+      total += await streamArtifactToStore(spec, file, sinkPath => writer.call(store, sinkPath), path, onProgress)
+      continue
+    }
     const bytes = await fetchOne(spec, file, onProgress)
-    await store.put([...dir, file.name], bytes)
+    await store.put(path, bytes)
     total += bytes.byteLength
   }
   // A failed fetch above leaves the already-written files in place but no

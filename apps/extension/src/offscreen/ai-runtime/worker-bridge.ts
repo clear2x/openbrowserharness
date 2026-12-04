@@ -119,7 +119,14 @@ async function callWorker(
       return await new Promise((resolve, reject) => {
         const arm = (): ReturnType<typeof setTimeout> => setTimeout(() => {
           pending.delete(id)
-          discardWorker()
+          // A timeout alone is not proof of a dead worker: the worker is
+          // single-threaded, so later calls queued behind a legitimately slow
+          // one time out while their work has not even started. Terminate
+          // only when this was the last pending call (a wedged worker the
+          // next request would otherwise inherit); otherwise keep the worker
+          // serving the calls that share it — killing it here used to wipe
+          // every warm model and force a full multi-GB reload.
+          if (pending.size === 0) discardWorker()
           reject(new Error(timeoutText(Math.round(timeoutMs / 1000))))
         }, timeoutMs)
         const entry: Pending = {
@@ -136,8 +143,10 @@ async function callWorker(
         w.postMessage({ id, kind, ...payload })
       })
     } catch (error: unknown) {
+      // No discard here: a crash already dropped the corpse through the
+      // onerror handler, and a timeout kept it only when other calls still
+      // share the worker.
       lastError = error instanceof Error ? error : new Error(String(error))
-      discardWorker()
     }
   }
   throw lastError ?? new Error('AI worker 请求失败')
@@ -281,6 +290,41 @@ export async function unloadModelInWorker(modelId: string): Promise<void> {
   } catch {
     // Best-effort unload: a stalled worker is discarded by callWorker anyway.
   }
+}
+
+/**
+ * The worker's residency ledger (the memory watchdog's input), or `undefined`
+ * when no worker is live — reading it must never spawn a worker.
+ */
+export async function aiWorkerMemoryInWorker(): Promise<unknown> {
+  if (worker === undefined) return undefined
+  return callWorker('memoryStatus', {}, 15_000, 1)
+}
+
+/** Unload every resident model inside the worker (no-op if no worker is live). */
+export async function unloadAllInWorker(): Promise<unknown> {
+  if (worker === undefined) return undefined
+  return callWorker('unloadAll', {}, 120_000, 1)
+}
+
+/** Whether the worker has calls in flight (a recycle would kill them). */
+export function aiWorkerBusy(): boolean {
+  return worker !== undefined && pending.size > 0
+}
+
+/** Whether a worker is live at all (nothing to sweep or recycle when absent). */
+export function aiWorkerLive(): boolean {
+  return worker !== undefined
+}
+
+/**
+ * Terminate the worker now; the next request rebuilds it and lazily reloads
+ * whatever it touches. The one reclamation that frees every WASM heap and
+ * WebGPU buffer immediately — the transformers.js stacks have no session
+ * release API, so a reference drop alone may keep their heaps until GC.
+ */
+export function recycleAiWorker(): void {
+  discardWorker()
 }
 
 /** The OCR row's synthetic-frame self-test. */
