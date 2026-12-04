@@ -1508,6 +1508,16 @@ body[data-ds-dark-theme] .dshx-send:not(:disabled){color:var(--dsw-static-neutra
 @media (max-width:640px){
   .dshx-setpage{width:100vw;height:100vh;border-radius:0}
 }
+/* Full-page posture (the rail's trigger): a full-bleed page in the plugin and
+   automation panels' own overlay material (.dshx-up-overlay / -head / -body /
+   -inner), instead of the centered sheet the docked panel shows. The section
+   column keeps the sheet's section rules — they scope under .dshx-setbody —
+   while the page body owns the scrolling; the root menu lays its rows out in
+   as many columns as the page width affords. */
+.dshx-setfull-heading{display:flex;align-items:center;gap:6px;min-width:0}
+.dshx-setfull .dshx-setbody{flex:0 0 auto;min-height:auto;overflow:visible;padding:0}
+.dshx-up-inner.dshx-setfull-menu{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px}
+.dshx-setfull-menu .dshx-setempty{grid-column:1/-1}
 .dshx-sethead{flex:none;display:flex;align-items:center;gap:6px;padding:10px 12px;border-bottom:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
 .dshx-settitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600;text-align:center}
 .dshx-setback,.dshx-setclose{flex:none;display:flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,#777);cursor:pointer;transition:background .15s ease,color .15s ease}

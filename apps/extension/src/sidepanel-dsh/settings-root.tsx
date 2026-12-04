@@ -153,7 +153,7 @@ const EMPTY_ROWS: readonly SectionRow[] = []
  * own composed share for the declared child, so the register call's
  * SlotComponent check accepts the component as written.
  */
-type SlotRenderer = PropsRenderSlots<'settings.section'>['renderSlot']
+export type SlotRenderer = PropsRenderSlots<'settings.section'>['renderSlot']
 
 interface SettingsMenuRootProps {
   renderSlot: SlotRenderer
@@ -202,15 +202,17 @@ function useUpdateDot(): boolean {
 }
 
 /**
- * The trigger button plus the portaled phone-style sheet: root menu and
- * section drill-down are two phases of one component (activeId === undefined
- * is the menu). Open state is component-local — the occupant unmounts with
- * its mount point (header vs full-page rail), which just means the sheet
+ * The trigger button plus the settings surface: root menu and section
+ * drill-down are two phases of one component (activeId === undefined is the
+ * menu). The full-page rail's trigger (`labeled`) opens a full-bleed page in
+ * the plugin and automation panels' own overlay material; the docked panel's
+ * header trigger opens the phone-style sheet. Open state is component-local —
+ * the occupant unmounts with its mount point, which just means the surface
  * starts closed after a posture switch. The standalone settings page
  * (settings.html, the options_ui target) starts OPEN: the whole document
  * exists to present the settings.
  */
-function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.Element {
+export function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.Element {
   const t = useShellT()
   const updateAvailable = useUpdateDot()
   const [open, setOpen] = useState(() => window.location.pathname.endsWith('/settings.html'))
@@ -228,6 +230,30 @@ function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.E
   // Entries can unmount underneath the requested id: fall back to the menu.
   const active = rows.find(row => row.id === activeId)?.id
   const activeLabel = rows.find(row => row.id === active)?.label ?? ''
+  const title = active === undefined ? t('settings.title') : activeLabel
+  const back = active !== undefined && (
+    <button type="button" className="dshx-setback" aria-label={t('settings.back')} title={t('settings.back')} onClick={() => { setActiveId(undefined) }}>
+      <ChevronLeftIcon size={15} />
+    </button>
+  )
+  const menu = (
+    <>
+      {rows.map(row => (
+        <button
+          key={row.id}
+          type="button"
+          className="dshx-setrow"
+          onClick={() => { setActiveId(row.id) }}
+        >
+          <span className="dshx-setrowicon" aria-hidden="true">{sectionIcon(row.id)}</span>
+          <span className="dshx-setrowlabel">{row.label}</span>
+          <span className="dshx-setrowchev" aria-hidden="true"><ChevronRightIcon size={14} /></span>
+        </button>
+      ))}
+      {rows.length === 0 && <div className="dshx-setempty">{t('settings.loading')}</div>}
+    </>
+  )
+  const section = active === undefined ? null : renderSlot('settings.section', { close }, { only: active })
 
   return (
     <>
@@ -259,41 +285,39 @@ function SettingsMenuRoot({ renderSlot, labeled }: SettingsMenuRootProps): JSX.E
           {updateAvailable && <span className="dshx-updot" aria-hidden="true" />}
         </button>
       )}
-      {open && createPortal((
+      {open && labeled && createPortal((
+        <div ref={panelRef} className="dshx-up-overlay dshx-setfull" role="dialog" aria-modal="true" aria-label={t('settings.title')}>
+          <div className="dshx-up-head">
+            <div className="dshx-setfull-heading">
+              {back}
+              <span className="dshx-up-title">{title}</span>
+            </div>
+            <button type="button" className="dshx-iconbtn" aria-label={t('settings.closeLabel')} title={t('shell.common.close')} onClick={close}>
+              <CloseIcon size={14} />
+            </button>
+          </div>
+          <div className="dshx-up-body">
+            <div className={`dshx-up-inner ${active === undefined ? 'dshx-setfull-menu' : 'dshx-setbody'}`}>
+              {active === undefined ? menu : section}
+            </div>
+          </div>
+        </div>
+      ), document.body)}
+      {open && !labeled && createPortal((
         <div className="dshx-setovl" role="presentation">
           <div className="dshx-setmask" aria-hidden="true" onClick={close} />
           <div ref={panelRef} className="dshx-setpage" role="dialog" aria-modal="true" aria-label={t('settings.title')}>
             <div className="dshx-sethead">
-              {active !== undefined && (
-                <button type="button" className="dshx-setback" aria-label={t('settings.back')} title={t('settings.back')} onClick={() => { setActiveId(undefined) }}>
-                  <ChevronLeftIcon size={15} />
-                </button>
-              )}
-              <span className="dshx-settitle">{active === undefined ? t('settings.title') : activeLabel}</span>
+              {back}
+              <span className="dshx-settitle">{title}</span>
               <button type="button" className="dshx-setclose" aria-label={t('settings.closeLabel')} title={t('shell.common.close')} onClick={close}>
                 <CloseIcon size={14} />
               </button>
             </div>
             {active === undefined ? (
-              <div className="dshx-setmenu">
-                {rows.map(row => (
-                  <button
-                    key={row.id}
-                    type="button"
-                    className="dshx-setrow"
-                    onClick={() => { setActiveId(row.id) }}
-                  >
-                    <span className="dshx-setrowicon" aria-hidden="true">{sectionIcon(row.id)}</span>
-                    <span className="dshx-setrowlabel">{row.label}</span>
-                    <span className="dshx-setrowchev" aria-hidden="true"><ChevronRightIcon size={14} /></span>
-                  </button>
-                ))}
-                {rows.length === 0 && <div className="dshx-setempty">{t('settings.loading')}</div>}
-              </div>
+              <div className="dshx-setmenu">{menu}</div>
             ) : (
-              <div className="dshx-setbody">
-                {renderSlot('settings.section', { close }, { only: active })}
-              </div>
+              <div className="dshx-setbody">{section}</div>
             )}
           </div>
         </div>
