@@ -168,6 +168,9 @@ describe('AiLocalCard', () => {
       if (method === 'aiLocal.releaseMemory') {
         return Promise.resolve({ ok: true, value: { ok: true, recycled: true } })
       }
+      if (method === 'aiLocal.releaseModel') {
+        return Promise.resolve({ ok: true, value: { ok: true, released: true } })
+      }
       return Promise.resolve({ ok: false, error: { message: 'unexpected' } })
     })
 
@@ -177,6 +180,14 @@ describe('AiLocalCard', () => {
     expect(container.textContent).toContain('Laya 决策 (mmBERT·int4)')
     expect(container.textContent).toContain('驻留中')
     expect(container.textContent).not.toContain('multilingual-e5-small')
+    // The model's own card carries the residency chip and a per-model release.
+    const chip = screen.getByText('驻留中 487MB')
+    expect(chip.closest('[data-model-id="decision-laya-mm"]')).not.toBeNull()
+
+    fireEvent.click(screen.getAllByRole('button', { name: '释放' })[0] as HTMLElement)
+    await waitFor(() => {
+      expect(vi.mocked(rpc)).toHaveBeenCalledWith('aiLocal.releaseModel', { id: 'decision-laya-mm' }, 60_000)
+    })
 
     fireEvent.click(screen.getByRole('button', { name: '全部释放' }))
     await waitFor(() => {

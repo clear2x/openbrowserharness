@@ -596,4 +596,29 @@ describe('AiLocalManager memory watchdog', () => {
     const manager = watchdogManager(undefined)
     await expect(manager.releaseAllMemory()).resolves.toEqual({ ok: true, recycled: false })
   })
+
+  it('releases one resident model and records why in the ledger', async () => {
+    const now = 1_000_000
+    const status: AiLocalWorkerMemoryStatus = {
+      bootAt: now - 5_000,
+      now,
+      models: [{ modelId: 'm1', bytes: 1024, loadedAt: now - 1_000, lastUsedAt: now - 500 }],
+    }
+    const manager = watchdogManager(status)
+    await expect(manager.releaseModelMemory('m1')).resolves.toEqual({ ok: true, released: true })
+    const { entries } = await manager.usage()
+    expect(entries[0]).toMatchObject({ model: 'm1', detail: '内存回收：手动释放', capability: 'embed' })
+  })
+
+  it('reports no release for an installed model that is not resident', async () => {
+    const manager = watchdogManager({ bootAt: 1, now: 2, models: [] })
+    await expect(manager.releaseModelMemory('p1')).resolves.toEqual({ ok: true, released: false })
+    const { entries } = await manager.usage()
+    expect(entries).toEqual([])
+  })
+
+  it('refuses an unknown model id', async () => {
+    const manager = watchdogManager(undefined)
+    await expect(manager.releaseModelMemory('nope')).rejects.toThrow(/未知模型/)
+  })
 })

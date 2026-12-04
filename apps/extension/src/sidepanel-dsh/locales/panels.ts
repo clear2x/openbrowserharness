@@ -243,6 +243,10 @@ export const panelsZh = {
   'aiLocal.memoryReleasing': '释放中…',
   'aiLocal.memoryReleased': '已全部释放',
   'aiLocal.memoryReleaseFailed': '释放失败',
+  'aiLocal.residentChip': '驻留中 {size}',
+  'aiLocal.releaseModel': '释放',
+  'aiLocal.releasingModel': '释放中…',
+  'aiLocal.releaseModelFailed': '释放失败',
   'aiLocal.capability.decision': '决策',
   'aiLocal.capability.chat': '生成',
 
@@ -627,6 +631,10 @@ export const panelsEn: Record<PanelsLocaleKey, string> = {
   'aiLocal.memoryReleasing': 'Releasing…',
   'aiLocal.memoryReleased': 'Released',
   'aiLocal.memoryReleaseFailed': 'Release failed',
+  'aiLocal.residentChip': 'resident {size}',
+  'aiLocal.releaseModel': 'Release',
+  'aiLocal.releasingModel': 'Releasing…',
+  'aiLocal.releaseModelFailed': 'Release failed',
   'aiLocal.capability.decision': 'Decision',
   'aiLocal.capability.chat': 'Generation',
 

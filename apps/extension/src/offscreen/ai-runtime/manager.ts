@@ -715,6 +715,29 @@ export class AiLocalManager extends Service {
   }
 
   /**
+   * Release one resident model (the card's per-model 释放 button): unload the
+   * stack inside the worker and record why in the usage ledger. A model that
+   * is installed but not resident is a no-op — `released` reports what
+   * happened, so the card never claims a release that did not occur.
+   * @param id - the catalog id to release.
+   * @returns whether a resident stack was actually unloaded.
+   */
+  async releaseModelMemory(id: string): Promise<{ ok: boolean; released: boolean }> {
+    const spec = this.assertKnownDownloadable(id)
+    const status = await this.statusFn()
+    const resident = status?.models.some(model => model.modelId === id) ?? false
+    if (!resident) return { ok: true, released: false }
+    await unloadModelInWorker(id)
+    await this.recordUsage({
+      capability: capabilityOfTask(spec.task),
+      model: id,
+      durationMs: 0,
+      detail: '内存回收：手动释放',
+    }).catch(() => undefined)
+    return { ok: true, released: true }
+  }
+
+  /**
    * Manual full release (the card's 立即释放 button): sweep every resident
    * stack, then — when no call is in flight — recycle the worker itself,
    * the one step that instantly frees every WASM heap and WebGPU buffer.

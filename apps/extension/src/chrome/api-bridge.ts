@@ -4006,6 +4006,14 @@ export function apply(ctx: Context, _config: Config): void {
       return Promise.resolve(svc.releaseAllMemory())
     },
 
+    // 单个模型释放：卸载指定模型的驻留栈（面板每张模型卡的「释放」）。
+    'aiLocal.releaseModel': (payload) => {
+      const svc = aiLocalOf(ctx)
+      if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })
+      const id = payloadString(payload, 'id', 'aiLocal.releaseModel')
+      return Promise.resolve(svc.releaseModelMemory(id))
+    },
+
     'aiLocal.selfTest': (payload) => {
       const svc = aiLocalOf(ctx)
       if (svc === undefined) fail('bad-request', '本地 AI 服务未挂载（chrome-ai-runtime 行未激活）', { issues: [] })

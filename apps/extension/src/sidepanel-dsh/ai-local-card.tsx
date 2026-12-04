@@ -144,6 +144,7 @@ export function AiLocalCard(): JSX.Element {
   const [usage, setUsage] = useState<UsageEntry[]>([])
   const [memory, setMemory] = useState<MemoryView | null>(null)
   const [releasingMemory, setReleasingMemory] = useState(false)
+  const [releasingModelId, setReleasingModelId] = useState('')
   const [memoryReleased, setMemoryReleased] = useState('')
   const mounted = useRef(true)
 
@@ -185,6 +186,22 @@ export function AiLocalCard(): JSX.Element {
       setMemoryReleased(`${shellT()('aiLocal.memoryReleaseFailed')}：${reason.slice(0, 120)}`)
     }
     setReleasingMemory(false)
+    await refresh()
+  }, [refresh])
+
+  /** Release one model's resident stack (the card's per-model 释放). */
+  const releaseModel = useCallback(async (id: string): Promise<void> => {
+    setRowErrors(previous => ({ ...previous, [id]: '' }))
+    setReleasingModelId(id)
+    const outcome = await rpc('aiLocal.releaseModel', { id }, 60_000)
+    if (!mounted.current) return
+    if (!outcome.ok) {
+      setRowErrors(previous => ({
+        ...previous,
+        [id]: outcome.error?.message ?? shellT()('aiLocal.releaseModelFailed'),
+      }))
+    }
+    setReleasingModelId('')
     await refresh()
   }, [refresh])
 
@@ -264,6 +281,8 @@ export function AiLocalCard(): JSX.Element {
   }, [refresh])
 
   const anyDownloading = installingId !== '' || (view?.models.some(model => model.state === 'downloading') ?? false)
+  /** Resident stacks by catalog id, for the per-model 驻留中 chip and 释放 button. */
+  const residentBy = new Map((memory?.models ?? []).filter(row => row.resident).map(row => [row.id, row]))
 
   // While any install is in flight (even started before this panel opened),
   // poll at 1 s so the progress bar and ready flip stay responsive.
@@ -295,6 +314,7 @@ export function AiLocalCard(): JSX.Element {
             const labelKey = AI_LOCAL_LABEL_KEYS[model.id]
             const gpuBlocked = model.minDevice === 'webgpu' && view.device.webgpu !== 'real'
             const verifyResult = verifyOutcomes[model.id]
+            const resident = residentBy.get(model.id)
             return (
               <div key={model.id} className="dshx-ailocal-row" data-model-id={model.id}>
                 <div className="dshx-ailocal-head">
@@ -306,6 +326,11 @@ export function AiLocalCard(): JSX.Element {
                         gpu: model.minDevice === 'webgpu' ? t('aiLocal.needsGpu') : '',
                       })}
                     </span>
+                    {resident !== undefined && (
+                      <span className="dshx-ailocal-badge is-resident">
+                        {t('aiLocal.residentChip', { size: mbLabel(resident.bytes) })}
+                      </span>
+                    )}
                   </div>
                   <div className="dshx-ailocal-ops">
                     {model.planned ? (
@@ -319,10 +344,18 @@ export function AiLocalCard(): JSX.Element {
                     ) : model.state === 'ready' ? (
                       <>
                         <span className="dshx-ailocal-badge is-ready">{t('aiLocal.ready')}</span>
+                        {resident !== undefined && (
+                          <button
+                            type="button"
+                            className="dshx-up-portbtn dshx-ailocal-btn"
+                            disabled={releasingModelId === model.id || removingId === model.id || verifyingId === model.id}
+                            onClick={() => { void releaseModel(model.id) }}
+                          >{releasingModelId === model.id ? t('aiLocal.releasingModel') : t('aiLocal.releaseModel')}</button>
+                        )}
                         <button
                           type="button"
                           className="dshx-up-portbtn dshx-ailocal-btn"
-                          disabled={verifyingId === model.id || removingId === model.id}
+                          disabled={verifyingId === model.id || removingId === model.id || releasingModelId === model.id}
                           onClick={() => { void verify(model.id) }}
                         >{verifyingId === model.id ? t('aiLocal.verifying') : t('aiLocal.verify')}</button>
                         <button
@@ -419,7 +452,15 @@ export function AiLocalCard(): JSX.Element {
             return (
               <div key={row.id} className="dshx-ailocal-memrow">
                 <span>{labelKey === undefined ? row.id : t(labelKey)}</span>
-                <span className="dshx-ailocal-size">{mbLabel(row.bytes)} · {t('aiLocal.memoryResident')}{idleText}</span>
+                <span className="dshx-ailocal-memmeta">
+                  <span className="dshx-ailocal-size">{mbLabel(row.bytes)} · {t('aiLocal.memoryResident')}{idleText}</span>
+                  <button
+                    type="button"
+                    className="dshx-up-portbtn dshx-ailocal-btn"
+                    disabled={releasingModelId === row.id}
+                    onClick={() => { void releaseModel(row.id) }}
+                  >{releasingModelId === row.id ? t('aiLocal.releasingModel') : t('aiLocal.releaseModel')}</button>
+                </span>
               </div>
             )
           })}
@@ -465,6 +506,7 @@ export const AI_LOCAL_CARD_CSS = `
 .dshx-ailocal-badge.is-downloading{color:var(--dsw-alias-brand-primary,#4c7dfd);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 12%,transparent)}
 .dshx-ailocal-badge.is-failed{color:var(--dsw-alias-state-error-primary,#dc2626);background:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 12%,transparent)}
 .dshx-ailocal-badge.is-planned{color:var(--dsw-alias-label-tertiary,#888);background:var(--dsw-alias-bg-layer-2,rgba(0,0,0,.05))}
+.dshx-ailocal-badge.is-resident{color:var(--dsw-alias-brand-primary,#4c7dfd);background:color-mix(in srgb,var(--dsw-alias-brand-primary,#4c7dfd) 12%,transparent)}
 .dshx-ailocal-btn{height:22px;padding:0 8px;font-size:11px}
 .dshx-ailocal-btn.is-danger{color:var(--dsw-alias-state-error-primary,#dc2626);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary,#dc2626) 45%,transparent)}
 .dshx-ailocal-purpose{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary,#666)}
@@ -480,4 +522,5 @@ export const AI_LOCAL_CARD_CSS = `
 .dshx-ailocal-mem{display:flex;flex-direction:column;gap:5px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.08))}
 .dshx-ailocal-memhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .dshx-ailocal-memrow{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--dsw-alias-label-secondary,#666)}
+.dshx-ailocal-memmeta{display:flex;align-items:center;gap:8px;min-width:0}
 `
