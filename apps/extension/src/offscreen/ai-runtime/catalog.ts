@@ -103,15 +103,6 @@ export const AI_LOCAL_CATALOG: readonly AiLocalModelSpec[] = [
     minDevice: 'webgpu',
     planned: false,
   },
-  {
-    id: 'decision-startlux-08b',
-    label: 'StartLux 决策 0.8B',
-    task: 'decision',
-    purposeZh: '中文决策模型 Instant 档（权重已开源；浏览器运行需 ONNX q4 转换，敬请期待）',
-    declaredBytes: 520_000_000,
-    minDevice: 'any',
-    planned: true,
-  },
 ]
 
 /**
