@@ -13,8 +13,8 @@
       "id": "preset-stock-sentinel",
       "kind": "preset",
       "name": "盯盘哨兵预设",
-      "descriptionZh": "与哨兵 tab 配套的 Agent 预设：收到哨兵升级证据后，核对数据来源、给出决策建议（利多/利空/中性 + 依据），并注明是观点而非投资建议。",
-      "version": "1.0.0",
+      "descriptionZh": "交互式开通盯盘：问清页面与关注的技术指标后自动挂本地 AI 哨兵（text/visual 双模式），异动证据自动回传会话并给出决策建议（利多/利空/中性+依据）；不构成投资建议。",
+      "version": "1.1.0",
       "file": "presets/stock-sentinel.json"
     }
   ]
