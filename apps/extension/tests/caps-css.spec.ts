@@ -55,6 +55,26 @@ describe('SHELL_CSS capability-panel hide rules', () => {
     expect(SHELL_CSS).toContain('.dshx-caps-body [class*="heroWorkspaceRow"]{display:none!important}')
   })
 
+  it('strips the dsh conversation header and both hero trees (empty-card regression)', () => {
+    // The header's blank-phase corner icon and the two hero module trees
+    // (headline root as a direct stack child; card composition behind an
+    // anonymous wrapper) were the visible content of the empty card.
+    expect(SHELL_CSS).toContain('.dshx-caps-body [data-slot="conversation.header"]{display:none!important}')
+    expect(SHELL_CSS).toContain('.dshx-caps-body [data-slot="conversation.hero.frame"]{display:none!important}')
+    expect(SHELL_CSS).toContain('.dshx-caps-body [class*="composerStack"] > [class*="root"]{display:none!important}')
+    expect(SHELL_CSS).toContain('.dshx-caps-body [class*="composerStack"] [class*="root"][class*="hero"]{display:none!important}')
+  })
+
+  it('drops the card frame when no dock occupant is mounted (empty-card regression)', () => {
+    // With no goal bar / todo strip the tree renders nothing visible and the
+    // framed empty card above the composer read as broken chrome; the goal
+    // bar unmounts (renders null) without a goal, so DOM presence via :has()
+    // is the visible-occupant signal.
+    expect(SHELL_CSS).toContain('.dshx-caps:not(:has([data-goal-bar],[data-testid="todo-panel"])){padding:0;border:none;background:transparent;box-shadow:none}')
+    expect(SHELL_CSS).toContain('.dshx-caps:not(:has([data-goal-bar],[data-testid="todo-panel"])) .dshx-caps-body{padding:0}')
+    expect(SHELL_CSS).toContain('.dshx-caps-lane:not(:has([data-goal-bar],[data-testid="todo-panel"])){padding-bottom:0}')
+  })
+
   it('conceals time-context readings from the chat flow', () => {
     // Model-facing only: the log and the trajectory view keep every reading;
     // the seat attribute carries the durable producer name (no plugin table).

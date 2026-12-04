@@ -1299,6 +1299,15 @@ details[open]>.dshx-summary .dshx-chevron{transform:rotate(90deg)}
    width — a dragged-wide side panel included, not only ?view=full. */
 .dshx-caps-lane{flex:0 0 auto;padding:0 12px 12px}
 .dshx-caps{margin:0;padding:4px 6px 6px;border:1px solid var(--dsw-alias-border-l2,rgba(0,0,0,.16));border-radius:14px;background:var(--dsw-alias-bg-layer-1,rgba(0,0,0,.03));box-shadow:0 1px 2px rgba(15,18,26,.04),0 4px 14px rgba(15,18,26,.05)}
+/* The frame earns its place only from a visible dock occupant (goal bar,
+   todo strip): with the upstream header/hero stripped and no goal set the
+   tree renders nothing visible, and an empty framed card above the composer
+   reads as broken chrome — drop the frame and the paddings so the lane
+   collapses. :has() keys on DOM presence; the goal bar unmounts (renders
+   null) without a goal, so presence is the visible-occupant signal. */
+.dshx-caps:not(:has([data-goal-bar],[data-testid="todo-panel"])){padding:0;border:none;background:transparent;box-shadow:none}
+.dshx-caps:not(:has([data-goal-bar],[data-testid="todo-panel"])) .dshx-caps-body{padding:0}
+.dshx-caps-lane:not(:has([data-goal-bar],[data-testid="todo-panel"])){padding-bottom:0}
 /* the one width lane, both postures: side paddings come from the lane
    wrappers (12 px each), the centered 760 cap rides the cards, so the
    capability card and the input capsule share one column at every width */
@@ -1327,6 +1336,10 @@ body[data-ds-dark-theme]{
    Scoped to the session-body slot INSIDE the scrollport: the composer seat
    (docks, plan chip) rides the same scrollport and must stay live. */
 .dshx-caps-body [data-slot="conversation.session"]{display:none!important}
+/* the dsh conversation header too — its blank-phase corner icon reads as a
+   stray glyph in the shell's card, and the shell header is the session
+   chrome in this host. */
+.dshx-caps-body [data-slot="conversation.header"]{display:none!important}
 /* The hidden transcript empties the scrollport; drop its authored gutter
    reservation and undo the hero-phase centering so the seat sits at the top. */
 .dshx-caps-body [data-conversation-scroll]{scrollbar-gutter:auto!important;justify-content:flex-start!important}
@@ -1334,7 +1347,12 @@ body[data-ds-dark-theme]{
    HeroShell is the composerStack's root-classed direct child. */
 .dshx-caps-body [class*="heroGlow"]{display:none!important}
 .dshx-caps-body [class*="heroWorkspaceRow"]{display:none!important}
+/* Hero chrome rides the stack in two module trees (headline root as a direct
+   child; card composition behind an anonymous wrapper), plus a hero frame
+   slot — strip all three; this host renders its own welcome. */
+.dshx-caps-body [data-slot="conversation.hero.frame"]{display:none!important}
 .dshx-caps-body [class*="composerStack"] > [class*="root"]{display:none!important}
+.dshx-caps-body [class*="composerStack"] [class*="root"][class*="hero"]{display:none!important}
 .dshx-caps-body [class*="composerHero"]{align-self:stretch;width:auto;padding-bottom:0}
 /* dsh answerable takeovers (approval / user questions / plan review /
    subagent read-only composer): the shell's InteractionCards answer the same
