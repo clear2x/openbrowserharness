@@ -13,7 +13,7 @@
     "!dist/**/*.map"
   ],
   "scripts": {
-    "build": "pnpm run check:icons && vite build",
+    "build": "pnpm run check:icons && vite build && node scripts/harden-dist.mjs",
     "check:icons": "node scripts/generate-icons.mjs --check",
     "dev": "vite build --watch",
     "generate:icons": "node scripts/generate-icons.mjs",
