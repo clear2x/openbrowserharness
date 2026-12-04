@@ -106,8 +106,9 @@ const ASR_MODEL_ID = 'asr-whisper-base'
 const CAPTION_MODEL_ID = 'caption-smolvlm2-256m'
 const EMBED_MODEL_ID = 'embed-e5-small'
 const GENERATE_MODEL_ID = 'chat-qwen3-06b'
-const DECISION_INT8_ID = 'decision-laya-mm-int8'
-const DECISION_FP16_ID = 'decision-laya-mm'
+const DECISION_MODEL_ID = 'decision-laya-mm'
+// The historical int8 export keeps unloading (installs from older builds).
+const DECISION_LEGACY_INT8_ID = 'decision-laya-mm-int8'
 
 /** Mark a stack resident (or refresh its use clock, keeping its load time). */
 function noteResident(modelId: string): void {
@@ -122,17 +123,11 @@ function noteResident(modelId: string): void {
   })
 }
 
-/** Refresh only the use clock of an already-resident stack (no-op otherwise). */
-function touchResident(modelId: string): void {
-  const entry = resident.get(modelId)
-  if (entry === undefined) return
-  entry.lastUsedAt = Date.now()
-}
-
 /**
  * Credit one successful request to the residency ledger. The decision rows
- * share one stack: the resolved row carries the weight bytes, and the
- * sibling row's clock refreshes so either panel row reads fresh use.
+ * share one stack: the resolved row carries the weight bytes, and a legacy
+ * int8 directory resolution simply doesn't credit the ledger (no catalog
+ * row means no declared byte size).
  */
 function trackRequest(kind: WorkerRequest['kind']): void {
   switch (kind) {
@@ -160,9 +155,9 @@ function trackRequest(kind: WorkerRequest['kind']): void {
     case 'decisionSelfTest':
     case 'decide':
     case 'decideChoice': {
-      const resolved = resolvedDecisionModelId() ?? DECISION_INT8_ID
-      noteResident(resolved)
-      touchResident(resolved === DECISION_INT8_ID ? DECISION_FP16_ID : DECISION_INT8_ID)
+      // One decision stack; the legacy int8 directory has no catalog row, so
+      // its residency simply doesn't credit the ledger.
+      noteResident(resolvedDecisionModelId() ?? DECISION_MODEL_ID)
       return
     }
     case 'ocr':
@@ -203,13 +198,14 @@ async function handle(request: WorkerRequest): Promise<unknown> {
       else if (modelId === 'caption-smolvlm2-256m') unloadCaptionStack()
       else if (modelId === 'asr-whisper-base') unloadAsrPipeline()
       else if (modelId === OCR_MODEL_ID) unloadOcrSessions()
-      else if (modelId === DECISION_INT8_ID || modelId === DECISION_FP16_ID) await unloadDecisionStack()
+      else if (modelId === DECISION_MODEL_ID || modelId === DECISION_LEGACY_INT8_ID) await unloadDecisionStack()
       else if (modelId === GENERATE_MODEL_ID) unloadGeneratePipeline()
       else return { unloaded: false }
-      // The decision rows share one stack: either id clears both ledger rows.
-      if (modelId === DECISION_INT8_ID || modelId === DECISION_FP16_ID) {
-        resident.delete(DECISION_INT8_ID)
-        resident.delete(DECISION_FP16_ID)
+      // The decision ids share one stack: either id clears both ledger rows
+      // (the legacy id has no ledger row of its own).
+      if (modelId === DECISION_MODEL_ID || modelId === DECISION_LEGACY_INT8_ID) {
+        resident.delete(DECISION_MODEL_ID)
+        resident.delete(DECISION_LEGACY_INT8_ID)
       } else {
         resident.delete(modelId)
       }

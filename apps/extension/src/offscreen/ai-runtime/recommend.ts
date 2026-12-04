@@ -37,19 +37,13 @@ export function recommendDecisionModel(probe: Pick<DeviceProbe, 'webgpu'>, model
   const stateOf = (id: string): string => models.find(model => model.id === id)?.state ?? 'unavailable'
   const gpu = captionCapable(probe.webgpu)
   const chatReady = stateOf('chat-qwen3-06b') === 'ready'
-  // int8 is the default row; the fp16 export only surfaces when it is the
-  // sole installed variant.
-  const layaReadyId = stateOf('decision-laya-mm-int8') === 'ready'
-    ? 'decision-laya-mm-int8'
-    : stateOf('decision-laya-mm') === 'ready'
-      ? 'decision-laya-mm'
-      : undefined
+  const layaReady = stateOf('decision-laya-mm') === 'ready'
   if (gpu && chatReady) {
     return { recommendedId: 'chat-qwen3-06b', reasonZh: '真 GPU 且生成模型已就绪：用 Qwen3-0.6B 理解复杂游戏状态' }
   }
-  if (layaReadyId !== undefined) {
+  if (layaReady) {
     return {
-      recommendedId: layaReadyId,
+      recommendedId: 'decision-laya-mm',
       ...(gpu && !chatReady ? { downloadSuggestionId: 'chat-qwen3-06b' } : {}),
       reasonZh: gpu
         ? 'Laya 决策已就绪（毫秒级）；此设备支持 WebGPU，可另装 Qwen3-0.6B 获得更强状态理解'
@@ -57,9 +51,9 @@ export function recommendDecisionModel(probe: Pick<DeviceProbe, 'webgpu'>, model
     }
   }
   return {
-    ...(gpu && !chatReady ? { downloadSuggestionId: 'chat-qwen3-06b' } : { downloadSuggestionId: 'decision-laya-mm-int8' }),
+    ...(gpu && !chatReady ? { downloadSuggestionId: 'chat-qwen3-06b' } : { downloadSuggestionId: 'decision-laya-mm' }),
     reasonZh: gpu
       ? '建议先装 Laya 决策（任意设备毫秒级）；真 GPU 也可装 Qwen3-0.6B 获得更强状态理解'
-      : '建议安装 Laya 决策模型（int8 档约 947MB，CPU 即可运行，毫秒级判定）',
+      : '建议安装 Laya 决策模型（int4 档约 511MB，CPU 即可运行，毫秒级判定）',
   }
 }

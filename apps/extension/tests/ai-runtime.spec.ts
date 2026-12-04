@@ -74,7 +74,7 @@ describe('catalog', () => {
   })
 
   it('ships every entry except the landed rows as a roadmap row', () => {
-    const landed = new Set(['ocr-ppocr-mobile', 'caption-smolvlm2-256m', 'asr-whisper-base', 'embed-e5-small', 'decision-laya-mm-int8', 'decision-laya-mm', 'chat-qwen3-06b'])
+    const landed = new Set(['ocr-ppocr-mobile', 'caption-smolvlm2-256m', 'asr-whisper-base', 'embed-e5-small', 'decision-laya-mm', 'chat-qwen3-06b'])
     for (const spec of AI_LOCAL_CATALOG) {
       expect(spec.planned).toBe(!landed.has(spec.id))
     }

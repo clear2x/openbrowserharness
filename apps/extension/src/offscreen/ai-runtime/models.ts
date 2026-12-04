@@ -52,41 +52,27 @@ export const OCR_PPOCR_MOBILE_SPEC: ModelSpec = {
 
 /**
  * The Laya System-1 decision model (mmBERT-base encoder + typed decision
- * head + RL action head with the built-in `escalate` abstain primitive):
- * the codenamev ONNX export of the multilingual checkpoint. The fp16-on-disk
- * graph widens weights to fp32 in-graph, exactly like upstream's load path.
+ * head + RL action head with the built-in `escalate` abstain primitive), the
+ * shipped artifact: int4 matmul weights (MatMulNBits) plus the word-embedding
+ * table stored fp16 with a Cast back to fp32 — measured at 477MB on disk and
+ * ~0.6-0.7GB runtime (the fp32-expanded fp16 export was ~1.3GB resident and
+ * eviction-prone; dynamic int8 was 903MB/~1.1GB), with marker logits
+ * identical to the int4 pass. The onnx artifact rides this repo's GitHub
+ * release (release assets serve no CORS headers, so no generic mirror
+ * exists; extension pages fetch them under the manifest's host permissions);
+ * the tokenizer files stay on the HF mirrors. The historical int8/fp16
+ * exports stay loadable through the worker's directory resolution so an
+ * install made from an older build keeps working until reinstalled.
  */
-export const LAYA_MM_DECISION_SPEC: ModelSpec = {
+export const LAYA_MM_DECISION_INT4_SPEC: ModelSpec = {
   modelId: 'decision-laya-mm',
-  origin: 'https://huggingface.co',
-  mirrorOrigin: 'https://hf-mirror.com',
-  files: [
-    { name: 'model.onnx', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/model.onnx', bytes: 646_693_695 },
-    { name: 'tokenizer.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer.json', bytes: 34_363_188 },
-    { name: 'tokenizer_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer_config.json', bytes: 524 },
-    { name: 'rl_agent_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/rl_agent_config.json', bytes: 472 },
-    { name: 'onnx_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/onnx_config.json', bytes: 428 },
-  ],
-}
-
-/**
- * The int8-quantized export of the same checkpoint (the default decision
- * install): dynamic int8 matmul weights remove the fp16→fp32 weight-widening
- * spike that makes the fp16 graph a ~1.3GB resident and eviction-prone under
- * memory pressure. The graph inputs/outputs are identical. The onnx artifact
- * rides this repo's GitHub release (release assets serve no CORS headers, so
- * no generic mirror exists; extension pages fetch them under the manifest's
- * host permissions); the tokenizer files stay on the HF mirrors.
- */
-export const LAYA_MM_DECISION_INT8_SPEC: ModelSpec = {
-  modelId: 'decision-laya-mm-int8',
   origin: 'https://huggingface.co',
   mirrorOrigin: 'https://hf-mirror.com',
   files: [
     {
       name: 'model.onnx',
-      remotePath: 'https://github.com/clear2x/openbrowserharness/releases/download/laya-models-v1/laya-mm-multilingual-int8.onnx',
-      bytes: 912_897_949,
+      remotePath: 'https://github.com/clear2x/openbrowserharness/releases/download/laya-models-v1/laya-mm-multilingual-int4.onnx',
+      bytes: 476_564_082,
     },
     { name: 'tokenizer.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer.json', bytes: 34_363_188 },
     { name: 'tokenizer_config.json', remotePath: '/codenamev/laya-onnx/resolve/main/multilingual/tokenizer/tokenizer_config.json', bytes: 524 },

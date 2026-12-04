@@ -13,7 +13,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { AI_LOCAL_CATALOG, assertCatalogWithinBudget } from './catalog.ts'
 import type { AiLocalModelSpec } from './catalog.ts'
 import { probeDeviceEnvironment } from './device.ts'
-import { installModel, modelInstalled, opfsModelStore, removeModel as removeModelFiles, OCR_PPOCR_MOBILE_SPEC, LAYA_MM_DECISION_SPEC, LAYA_MM_DECISION_INT8_SPEC } from './models.ts'
+import { installModel, modelInstalled, opfsModelStore, removeModel as removeModelFiles, OCR_PPOCR_MOBILE_SPEC, LAYA_MM_DECISION_INT4_SPEC } from './models.ts'
 import type { ModelBytesStore, DownloadProgress, ModelSpec } from './models.ts'
 import { captionCapable } from './caption-run.ts'
 import { decodeTo16k } from './asr-run.ts'
@@ -70,8 +70,7 @@ const USAGE_CAP = 50
  */
 const SPEC_BY_ID: Record<string, typeof OCR_PPOCR_MOBILE_SPEC> = {
   'ocr-ppocr-mobile': OCR_PPOCR_MOBILE_SPEC,
-  'decision-laya-mm': LAYA_MM_DECISION_SPEC,
-  'decision-laya-mm-int8': LAYA_MM_DECISION_INT8_SPEC,
+  'decision-laya-mm': LAYA_MM_DECISION_INT4_SPEC,
 }
 
 /** How long one device probe answer stays authoritative. */
@@ -352,8 +351,8 @@ export class AiLocalManager extends Service {
         ? this.warmAsr(spec.declaredBytes, onModelProgress)
         : id === 'embed-e5-small'
           ? this.warmEmbed(spec.declaredBytes, onModelProgress)
-          : id === 'decision-laya-mm' || id === 'decision-laya-mm-int8'
-            ? this.installDecision(id, spec.declaredBytes, onModelProgress, onProgress)
+          : id === 'decision-laya-mm'
+            ? this.installDecision(spec.declaredBytes, onModelProgress, onProgress)
             : id === 'chat-qwen3-06b'
               ? this.warmGenerate(spec.declaredBytes, onModelProgress)
               : this.installOcrFiles(SPEC_BY_ID[id], spec.declaredBytes, onModelProgress, onProgress)
@@ -388,17 +387,17 @@ export class AiLocalManager extends Service {
    * load is the expensive stage and must not run on the main context.
    */
   private async installDecision(
-    id: 'decision-laya-mm' | 'decision-laya-mm-int8',
     declaredBytes: number,
     onModelProgress: (progress: ModelDownloadProgress) => void,
     onProgress?: DownloadProgress,
   ): Promise<number> {
-    const bytes = await this.installOcrFiles(SPEC_BY_ID[id], declaredBytes, onModelProgress, onProgress)
+    const bytes = await this.installOcrFiles(SPEC_BY_ID['decision-laya-mm'], declaredBytes, onModelProgress, onProgress)
     onModelProgress({ percent: 0.98, totalBytes: declaredBytes, stage: 'loading', updatedAt: Date.now() })
     // A loaded stack would make the warm below a no-op and keep serving the
-    // previously loaded graph (e.g. fp16 when int8 was just installed);
-    // unload first so the worker reloads through the int8-first resolution.
-    await unloadModelInWorker(id)
+    // previously loaded graph (e.g. the int8 export when int4 was just
+    // installed); unload first so the worker reloads through the
+    // canonical-first resolution.
+    await unloadModelInWorker('decision-laya-mm')
     await this.warmWithRetry(async () => { await warmDecisionInWorker(undefined, declaredBytes) })
     return bytes
   }
@@ -573,20 +572,19 @@ export class AiLocalManager extends Service {
         await this.recordUsage({ capability: 'embed', model: 'e5-small', durationMs: Date.now() - startedAt, detail: `相关 ${related.toFixed(3)} > 无关 ${unrelated.toFixed(3)}`, selfTest: true })
         return { ok: true, lines: [`相关 ${related.toFixed(3)} > 无关 ${unrelated.toFixed(3)}`] }
       }
-      if (id === 'decision-laya-mm' || id === 'decision-laya-mm-int8') {
+      if (id === 'decision-laya-mm') {
         // The sentinel's local gate: the self-proof loads the stack and runs
         // a stable page and a changed page; the recorded outcome shows both
-        // action probabilities for later calibration. The worker resolves its
-        // directory int8-first, so with both rows installed this exercises
-        // the int8 graph for either row — the lane the sentinel would use.
-        const spec = id === 'decision-laya-mm' ? LAYA_MM_DECISION_SPEC : LAYA_MM_DECISION_INT8_SPEC
-        if (!(await modelInstalled(spec, this.bytesStore))) {
+        // action probabilities for later calibration. The worker resolves
+        // the canonical (int4) directory first, so an install made from an
+        // older build keeps serving its graph until reinstalled.
+        if (!(await modelInstalled(LAYA_MM_DECISION_INT4_SPEC, this.bytesStore))) {
           return { ok: false, error: '决策模型未安装' }
         }
         const startedAt = Date.now()
         const result = await decisionSelfTestInWorker() as { lines?: string[] }
         const lines = result.lines ?? []
-        await this.recordUsage({ capability: 'decision', model: id === 'decision-laya-mm' ? 'Laya-mmBERT' : 'Laya-mmBERT-int8', durationMs: Date.now() - startedAt, detail: (lines.join(' ') || '(空)').slice(0, 80), selfTest: true })
+        await this.recordUsage({ capability: 'decision', model: 'Laya-mmBERT', durationMs: Date.now() - startedAt, detail: (lines.join(' ') || '(空)').slice(0, 80), selfTest: true })
         return { ok: lines.length > 0, ...(lines.length > 0 ? { lines } : {}) }
       }
       if (id === 'chat-qwen3-06b') {

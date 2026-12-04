@@ -135,10 +135,10 @@ describe('AiLocalCard', () => {
             device: { webgpu: 'real', geminiNano: 'unsupported', at: 1 },
             models: [
               {
-                id: 'decision-laya-mm-int8',
-                label: 'Laya 决策 (mmBERT·int8)',
+                id: 'decision-laya-mm',
+                label: 'Laya 决策 (mmBERT·int4)',
                 purposeZh: '哨兵决策',
-                declaredBytes: 947_262_561,
+                declaredBytes: 510_928_694,
                 minDevice: 'any',
                 planned: false,
                 state: 'ready',
@@ -156,10 +156,10 @@ describe('AiLocalCard', () => {
           value: {
             budgetBytes: 1_610_612_736,
             idleUnloadMs: 300_000,
-            totalResidentBytes: 947_262_561,
+            totalResidentBytes: 510_928_694,
             workerBootAt: Date.now(),
             models: [
-              { id: 'decision-laya-mm-int8', resident: true, bytes: 947_262_561, lastUsedAt: Date.now() },
+              { id: 'decision-laya-mm', resident: true, bytes: 510_928_694, lastUsedAt: Date.now() },
               { id: 'embed-e5-small', resident: false, bytes: 0 },
             ],
           },
@@ -172,9 +172,9 @@ describe('AiLocalCard', () => {
     })
 
     const { container } = render(<AiLocalCard />)
-    expect(await screen.findByText(/驻留 903MB \/ 预算 1536MB/)).toBeDefined()
+    expect(await screen.findByText(/驻留 487MB \/ 预算 1536MB/)).toBeDefined()
     // The resident decision row shows its size and freshness; the idle row is hidden.
-    expect(container.textContent).toContain('Laya 决策 (mmBERT·int8)')
+    expect(container.textContent).toContain('Laya 决策 (mmBERT·int4)')
     expect(container.textContent).toContain('驻留中')
     expect(container.textContent).not.toContain('multilingual-e5-small')
 

@@ -20,13 +20,15 @@ ort.env.wasm.wasmPaths = './ort/'
 ort.env.wasm.numThreads = 1
 
 /**
- * The installed model directory, resolved at load time: the int8 quantized
- * install wins (the default row), the fp16 export is the fallback. Both
- * graphs share inputs/outputs and tokenizer, so nothing downstream branches
- * on the choice. The resolution caches with the session; unloading resets it
- * so a fresh install is picked up on the next load.
+ * The installed model directory, resolved at load time: the canonical row
+ * (the int4+fp16-embedding artifact) wins; the historical int8 export in its
+ * own directory stays loadable for installs made from an older build, until
+ * the next reinstall overwrites the canonical directory. Both graphs share
+ * inputs/outputs and tokenizer, so nothing downstream branches on the
+ * choice. The resolution caches with the session; unloading resets it so a
+ * fresh install is picked up on the next load.
  */
-const DECISION_MODEL_IDS = ['decision-laya-mm-int8', 'decision-laya-mm'] as const
+const DECISION_MODEL_IDS = ['decision-laya-mm', 'decision-laya-mm-int8'] as const
 type DecisionModelId = (typeof DECISION_MODEL_IDS)[number]
 let resolvedDir: DecisionModelId[] | undefined
 
@@ -35,7 +37,7 @@ async function resolveModelDir(): Promise<DecisionModelId[]> {
   const store = opfsModelStore()
   for (const id of DECISION_MODEL_IDS) {
     // `exists` is optional on the store face; a store without it cannot
-    // answer and resolution falls through to the canonical fp16 directory.
+    // answer and resolution falls through to the canonical directory.
     if (store.exists !== undefined && await store.exists([id, 'manifest.json'])) {
       resolvedDir = [id]
       return resolvedDir
