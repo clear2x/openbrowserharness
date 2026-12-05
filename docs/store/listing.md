@@ -124,6 +124,10 @@ Paste (EN): Run an AI agent that automates browsing on the pages the user direct
 
 `downloads`: Save files the agent produces, such as reports and extracted data, to the user's Downloads folder when the user asks for them.
 
+`tabGroups`: Put the tabs a task opens into one group titled "Agent", so a task's pages stay together and are closed together. The group is created on demand and disappears with its last tab.
+
+`scripting`: Run one fixed, bundled helper function inside the tab a task targets — to read the page's visible text and action labels, or to click an element the task names. The function is a constant in the package; nothing is generated, fetched, or passed in as code, and the only arguments are an operation name and an element index.
+
 ## Data usage disclosures (Privacy practices tab)
 
 Answers for the Chrome Web Store data disclosure form:
@@ -137,7 +141,11 @@ Answers for the Chrome Web Store data disclosure form:
 
 ## Remote code
 
-Certify "no remote code": all executable code ships inside the package. The `extension_pages` CSP is `script-src 'self' 'wasm-unsafe-eval'`; the extra keyword allows WebAssembly for the bundled onnxruntime-web runtime and keeps JavaScript `eval` blocked. The optional on-device models are data: ONNX weight files and tokenizer/config JSON, downloaded only when the user clicks install for a capability and loaded by the bundled runtime. User-authored plugins execute locally in a manifest-declared sandbox page as user-supplied code, consistent with the MV3 user-supplied-code policy.
+Certify "no remote code": every executable file ships inside the package, and the built bundles call no evaluator. The `extension_pages` CSP is `script-src 'self' 'wasm-unsafe-eval'`; the extra keyword allows WebAssembly for the bundled onnxruntime-web runtime only. A post-build pass (`apps/extension/scripts/harden-dist.mjs`) rewrites every `new Function` construct outside the sandbox page into a throwing stub, replaces the loader's `eval(expr)` text, and points the transformers.js onnxruntime CDN default at the packaged `ort-tjs/` directory. The only `new Function` left in the package is `sandbox.js`, the manifest-declared sandbox page where user-written plugin code is compiled as user-supplied code. All WASM and its JavaScript glue are staged in the package (`ort/`, `ort-tjs/`) and located through `wasmPaths`; no script or module is fetched at runtime.
+
+The optional on-device models are data: ONNX weight files and tokenizer/config JSON, loaded by the bundled runtime. They are downloaded when the user installs a capability or first uses a tool that needs one (the semantic page search downloads its embedding model on first use), cached in the extension's own storage, and removed when the user deletes them.
+
+The plugin market is data-only and off by default: the user types the source directory URL, a catalog may list prompt presets (JSON) and external download links, and no catalog can install code — a `plugin` kind is filtered at parse and rejected at install.
 
 ## Assets
 
@@ -153,11 +161,15 @@ Certify "no remote code": all executable code ships inside the package. The `ext
 
 ## Reviewer notes (paste into the review-notes box)
 
-All executable code ships inside the package; nothing is fetched or executed from remote sources. The `extension_pages` CSP is `script-src 'self' 'wasm-unsafe-eval'`: the extra keyword allows WebAssembly only, so the bundled onnxruntime-web runtime can run the optional on-device AI, while JavaScript `eval` and `new Function` stay blocked on extension pages. The on-device models are data, not code: ONNX weight files and tokenizer/config JSON downloaded from huggingface.co (fallback hf-mirror.com) only when the user clicks the install button for a capability, cached in the extension's own storage, and loaded by the bundled runtime.
+All executable code ships inside the package; nothing is fetched or executed from remote sources. The `extension_pages` CSP is `script-src 'self' 'wasm-unsafe-eval'`: the extra keyword allows WebAssembly only, so the bundled onnxruntime-web runtime can run the optional on-device AI, while JavaScript `eval` and `new Function` stay blocked on extension pages.
 
-`new Function` appears in 16 bundled files: ten copies of the Schemastery configuration-schema library in the engine and the UI plugins (schema compilation behind a capability probe with a non-eval fallback, and optional string-form callbacks behind `typeof === "string"` plus try/catch); three generated onnxruntime-web Emscripten glue files (wrappers that call into the bundled WASM); one schema-expression helper in the loader library that is reached only by `__jsExpr` config values, which the extension's static boot never uses; the Cordis client runner, which compiles the client program string of a user-authored plugin; and `sandbox.js`, the host-side executor for user-authored plugin and program code. User-authored code executes only inside the manifest-declared `sandbox` page, per the MV3 user-supplied-code policy.
+`new Function` appears in exactly one bundled file: `sandbox.js`, the executor for user-written plugins and programs, and it runs only in the manifest-declared `sandbox` page, per the MV3 user-supplied-code policy. A build pass removes every other evaluator from the shipped bundles and points the transformers.js onnxruntime CDN default at the packaged `ort-tjs/` directory; all WASM and its JavaScript glue ship in the package, so no script or module is fetched at runtime.
 
-The extension contacts only: the LLM endpoint the user configures (built-in presets api.deepseek.com and open.bigmodel.cn, or a custom endpoint); platform.deepseek.com for the optional account sign-in; api.bilibili.com, aisubtitle.hdslb.com, and other bilibili.com hosts for video subtitles and audio, reached only while the user has turned on the 直接请求站点接口 switch (off by default; video frame capture works without it); huggingface.co or hf-mirror.com for optional model downloads; and the pages the user directs the agent to. There is no telemetry or analytics.
+The on-device models are data, not code: ONNX weight files and tokenizer/config JSON from huggingface.co (fallback hf-mirror.com), plus one PaddleOCR dictionary text file from raw.githubusercontent.com (fallback cdn.jsdelivr.net). They download when the user installs a model or first uses a tool that needs it, are cached in the extension's own storage, and are deleted when the user removes them.
+
+The plugin market is data-only and has no default source: only if the user saves a source directory URL does the extension request its catalog, which may offer prompt presets (JSON) and external links. It cannot install code — a `plugin` entry is dropped at parse and rejected at install.
+
+The extension contacts only: the LLM endpoint the user configures (built-in presets api.deepseek.com and open.bigmodel.cn, or a custom endpoint); platform.deepseek.com for the optional account sign-in; api.bilibili.com, aisubtitle.hdslb.com, and other bilibili.com hosts for video subtitles and audio, reached only while the user has turned on the 直接请求站点接口 switch (off by default); huggingface.co, hf-mirror.com, raw.githubusercontent.com and cdn.jsdelivr.net for model files; github.com for the local decision model release; and the pages the user directs the agent to. There is no telemetry or analytics.
 
 ## Filing steps
 

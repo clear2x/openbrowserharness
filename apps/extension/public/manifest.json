@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "OpenBrowserHarness",
-  "version": "0.8.8",
+  "version": "0.8.9",
   "default_locale": "en",
   "description": "__MSG_extDescription__",
   "minimum_chrome_version": "134",
@@ -29,8 +29,13 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["oauth-relay.html"],
-      "matches": ["https://platform.deepseek.com/*", "http://127.0.0.1/*"]
+      "resources": [
+        "oauth-relay.html"
+      ],
+      "matches": [
+        "https://platform.deepseek.com/*",
+        "http://127.0.0.1/*"
+      ]
     }
   ],
   "background": {

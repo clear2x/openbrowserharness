@@ -59,5 +59,5 @@ No account of ours is needed, but the agent needs an LLM endpoint: the tester en
 ## 审核风险与应对
 
 - **`debugger` 权限**是两商店的共同深审点。应对已内建：权限理由明确「仅附加到任务目标标签页、会话结束即分离」；listing 与官网均强调「可见、可审批、日志可导出」。若被拒，回复审核邮件补充演示视频（可用探针录制的 GIF）即可。
-- **端侧 AI（v0.8.0）**给扩展 CSP 加了 `'wasm-unsafe-eval'`，并按需下载模型权重。应对已内建：审核员说明写明该关键字只放行 WebAssembly、模型是由包内运行时加载的数据，并逐项列出全部网络端点。每次发版都要保证这些陈述属实，复用说明前先在构建产物里重新统计 `new Function`。
+- **远程代码拒审（0.8.4，2026-12-04）**：CWS 以「Manifest V3 产品包含远程托管代码」拒绝发布包。扫描看到的东西实际都跑不到——扩展页 CSP 同时挡住 `new Function` 与远程 `import()`——但三处字符串读起来就是远程代码机制：入口脚本里 loader 的 `eval(expr)`、transformers.js 的 onnxruntime CDN 默认地址（包内唯一指向 JS/WASM 的 URL）、以及十五个 bundle 里的 `new Function`。0.8.9 的做法是把这些字符串从产物里删掉，而不是解释它们：`apps/extension/scripts/harden-dist.mjs` 每次构建后运行，改写这些构造，若 `sandbox.js` 之外还有残留就让构建失败。市场同版本去掉了 plugin 类型与默认源（只搬数据、源由用户填写）。重新提审前先重建并确认校验行「no dynamic-code pattern left outside sandbox.js」，同时保持审核员说明里「只剩一个文件」的陈述属实。
 - **首次提交建议**：先提 Edge（免费、快）验证 listing 措辞，再提 Chrome，降低 $5 后的来回修改成本。

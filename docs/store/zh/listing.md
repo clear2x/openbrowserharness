@@ -124,6 +124,10 @@ OpenBrowserHarness 基於 DeepSeek AI 的 DeepSeek Harness（dsh）二次開發�
 
 `downloads`：在用户要求时，把智能体产出的文件（如报告、提取的数据）保存到用户的下载文件夹。
 
+`tabGroups`：把一次任务打开的标签页收进同一个「Agent」分组，让任务的页面聚在一起、关在一起；分组按需创建，最后一个标签页关闭后随之消失。
+
+`scripting`：在任务目标标签页内运行一个固定的、随包内置的辅助函数——读取页面可见文字与可点击项，或点击任务指定的元素。该函数是包内常量，不生成、不获取、也不以字符串形式传入任何代码，参数只有操作名与元素序号。
+
 ## 数据使用披露（隐私做法页签）
 
 Chrome Web Store 数据披露表单的答案：
@@ -137,7 +141,11 @@ Chrome Web Store 数据披露表单的答案：
 
 ## 远程代码
 
-声明「不含远程代码」：所有可执行代码随安装包内置。`extension_pages` CSP 为 `script-src 'self' 'wasm-unsafe-eval'`；多出的关键字只为包内的 onnxruntime-web 运行时放行 WebAssembly，JavaScript `eval` 仍然被拦。可选的端侧模型是数据而非代码：ONNX 权重文件与分词器/配置 JSON，只在用户为某项能力点击安装时下载，并由包内运行时加载。用户自编插件作为用户提供代码，在 manifest `sandbox` 声明的沙箱页面内本地执行，符合 MV3 用户代码政策。
+声明「不含远程代码」：所有可执行文件随安装包内置，打包后的代码不调用任何求值器。`extension_pages` CSP 为 `script-src 'self' 'wasm-unsafe-eval'`；多出的关键字只为包内的 onnxruntime-web 运行时放行 WebAssembly。打包后处理（`apps/extension/scripts/harden-dist.mjs`）把沙箱页之外每一处 `new Function` 改写成必抛错的调用、把 loader 里的 `eval(expr)` 文本替换掉、并把 transformers.js 的 onnxruntime CDN 默认地址指向包内的 `ort-tjs/` 目录。包内仅剩的 `new Function` 在 `sandbox.js`——manifest 声明的沙箱页，用户自编插件在这里作为用户提供代码被编译。全部 WASM 及其 JS 胶水都随包内置（`ort/`、`ort-tjs/`），经 `wasmPaths` 定位；运行时不获取任何脚本或模块。
+
+可选的端侧模型是数据而非代码：ONNX 权重文件与分词器/配置 JSON，由包内运行时加载。它们在用户安装某项能力、或首次使用需要它的工具时下载（语义找页首次使用会下载其嵌入模型），缓存在扩展自己的存储中，用户删除时一并移除。
+
+插件市场只搬数据且默认关闭：用户自己填写源目录地址，目录只列出预设（JSON 提示词）与外部下载链接，任何目录都无法安装代码——`plugin` 类型在解析时被过滤、安装时被拒绝。
 
 ## 素材对照
 
@@ -153,11 +161,15 @@ Chrome Web Store 数据披露表单的答案：
 
 ## 审核员说明（粘贴进 review-notes 栏）
 
-所有可执行代码随安装包内置，不从远程获取或执行任何代码。`extension_pages` CSP 为 `script-src 'self' 'wasm-unsafe-eval'`：多出的关键字只放行 WebAssembly，使包内的 onnxruntime-web 运行时能够运行可选的端侧 AI，而 JavaScript `eval` 与 `new Function` 在扩展页面上仍被拦截。端侧模型是数据而非代码：ONNX 权重文件与分词器/配置 JSON，只在用户为某项能力点击安装按钮时从 huggingface.co（回退 hf-mirror.com）下载，缓存在扩展自己的存储中，由包内运行时加载。
+所有可执行代码随安装包内置，不从远程获取或执行任何代码。`extension_pages` CSP 为 `script-src 'self' 'wasm-unsafe-eval'`：多出的关键字只放行 WebAssembly，使包内的 onnxruntime-web 运行时能够运行可选的端侧 AI，而 JavaScript `eval` 与 `new Function` 在扩展页面上仍被拦截。
 
-`new Function` 出现在 16 个打包文件中：引擎与各 UI 插件里的十份 Schemastery 配置 schema 库副本（schema 编译位于能力探测之后并带有非 eval 回退，可选的字符串回调位于 `typeof === "string"` 加 try/catch 双重守卫之后）；三个生成的 onnxruntime-web Emscripten 胶水文件（调用包内 WASM 的包装函数）；loader 库中的一个 schema 表达式助手，只有 `__jsExpr` 配置值才会到达，而扩展的静态引导从不使用；Cordis client runner，用于编译用户自编插件的客户端程序字符串；以及 `sandbox.js`，用户自编插件与程序代码的宿主侧执行器。用户自编代码只在 manifest 声明的 `sandbox` 页面内执行，符合 MV3 用户代码政策。
+`new Function` 只出现在一个打包文件里：`sandbox.js`——用户自编插件与程序的执行器，且只在 manifest 声明的 `sandbox` 页面内运行，符合 MV3 用户代码政策。打包后处理已把其余所有求值器从产物中移除，并把 transformers.js 的 onnxruntime CDN 默认地址指向包内的 `ort-tjs/` 目录；全部 WASM 与 JS 胶水随包内置，运行时不获取任何脚本或模块。
 
-扩展只连接以下端点：用户自行配置的 LLM 端点（内置预设 api.deepseek.com 与 open.bigmodel.cn，或自定义端点）；可选账号登录使用的 platform.deepseek.com；仅在用户开启「直接请求站点接口」开关（默认关闭；不带它也能截取视频画面）时，用于字幕与音频的 api.bilibili.com、aisubtitle.hdslb.com 及其他 bilibili.com 主机；可选模型下载使用的 huggingface.co 或 hf-mirror.com；以及用户把智能体指向的页面。无任何遥测或分析。
+端侧模型是数据而非代码：huggingface.co（回退 hf-mirror.com）上的 ONNX 权重与分词器/配置 JSON，外加来自 raw.githubusercontent.com（回退 cdn.jsdelivr.net）的一份 PaddleOCR 字典文本。它们在用户安装模型、或首次使用需要它的工具时下载，缓存在扩展自己的存储中，用户删除时一并移除。
+
+插件市场只搬数据且没有默认源：只有用户保存了源目录地址，扩展才会请求该目录；目录可列出预设（JSON 提示词）与外部链接，无法安装代码——`plugin` 条目在解析时被丢弃、安装时被拒绝。
+
+扩展只连接以下端点：用户自行配置的 LLM 端点（内置预设 api.deepseek.com 与 open.bigmodel.cn，或自定义端点）；可选账号登录使用的 platform.deepseek.com；仅在用户开启「直接请求站点接口」开关（默认关闭）时，用于字幕与音频的 api.bilibili.com、aisubtitle.hdslb.com 及其他 bilibili.com 主机；模型文件使用的 huggingface.co、hf-mirror.com、raw.githubusercontent.com 与 cdn.jsdelivr.net；本地决策模型发布页 github.com；以及用户把智能体指向的页面。无任何遥测或分析。
 
 ## 提交步骤
 
