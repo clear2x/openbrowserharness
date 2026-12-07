@@ -12,8 +12,9 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { cleanDocSiteOutput, docSiteBuildOptions } from '../website/build.ts'
 import { docsPages, landingLink, routeLink, sectionSpec, type DocsPage } from '../website/docs.ts'
 import {
-  addProjectionFrontmatter, emitRawMarkdownPages, llmsTxt, projectedPageContent, publishableImage,
-  rawMarkdownFiles, rawMarkdownPageContent, rawMarkdownRoute, resolveRepositoryRef, rewriteMarkdown,
+  addProjectionFrontmatter, clampDescription, descriptionFromMarkdown, emitRawMarkdownPages, llmsFullTxt, llmsTxt,
+  projectedPageContent, publishableImage, rawMarkdownFiles, rawMarkdownPageContent, rawMarkdownRoute,
+  resolveRepositoryRef, rewriteMarkdown,
 } from './project-doc-site.ts'
 
 const roots: string[] = []
@@ -583,6 +584,81 @@ describe('addProjectionFrontmatter', () => {
       '---\neditSource: "docs/catalog.md"\nrawMarkdownPath: "reference/index.md"\noutline: [2,4]\n---\n\n# Catalog\n',
     )
   })
+
+  it('adds the first prose paragraph as the page description', () => {
+    expect(addProjectionFrontmatter('# Guide\n\nBuild a [plugin](./plugin.md) with `run_code`.\n', {
+      source: 'docs/guide.md',
+      route: 'guide.md',
+      sidebar: 'zh-guide',
+    })).toBe(
+      '---\ndescription: "Build a plugin with run_code."\neditSource: "docs/guide.md"\nrawMarkdownPath: "guide.md"\n---\n\n# Guide\n\nBuild a [plugin](./plugin.md) with `run_code`.\n',
+    )
+  })
+
+  it('keeps an authored description instead of generating one', () => {
+    expect(addProjectionFrontmatter('---\ndescription: Authored.\n---\n\n# Guide\n\nBody.\n', {
+      source: 'docs/guide.md',
+      route: 'guide.md',
+      sidebar: 'zh-guide',
+    })).toBe(
+      '---\neditSource: "docs/guide.md"\nrawMarkdownPath: "guide.md"\ndescription: Authored.\n---\n\n# Guide\n\nBody.\n',
+    )
+  })
+})
+
+describe('descriptionFromMarkdown', () => {
+  it('skips frontmatter, headings, language switchers, and code fences', () => {
+    expect(descriptionFromMarkdown([
+      '---',
+      'layout: doc',
+      '---',
+      '',
+      '# Run a task',
+      '',
+      'English | [中文](zh/run.md)',
+      '',
+      '```sh',
+      'dsh run',
+      '```',
+      '',
+      'The agent **plans** the task, opens a tab, and answers in the panel.',
+    ].join('\n'))).toBe('The agent plans the task, opens a tab, and answers in the panel.')
+  })
+
+  it('treats a blockquote as the page introduction', () => {
+    expect(descriptionFromMarkdown('# Guide\n\n> Scope: the desktop Web UI only.\n\nBody.\n'))
+      .toBe('Scope: the desktop Web UI only.')
+  })
+
+  it('clamps a long paragraph at a sentence boundary', () => {
+    const sentence = 'This sentence exists to push the description past the limit. '
+    const text = sentence.repeat(4)
+    const description = descriptionFromMarkdown(`# Page\n\n${text}`)
+    expect(description.endsWith('…')).toBe(true)
+    expect(Array.from(description).length).toBeLessThanOrEqual(160)
+    expect(description).toContain('This sentence exists')
+  })
+
+  it('clamps Chinese prose at a full stop', () => {
+    const description = clampDescription('这是一个用于测试截断行为的句子。'.repeat(12), 40)
+    expect(description).toBe(`${'这是一个用于测试截断行为的句子。'.repeat(2)}…`)
+  })
+
+  it('returns an empty string when a page has no prose', () => {
+    expect(descriptionFromMarkdown('# Page\n\n## Overview\n')).toBe('')
+  })
+
+  it('skips generated-region HTML comments', () => {
+    expect(descriptionFromMarkdown([
+      '# Catalog',
+      '',
+      '<!--',
+      'Run pnpm run gen-cordis-catalog to regenerate.',
+      '-->',
+      '',
+      'Every package registers its services through the declared surface.',
+    ].join('\n'))).toBe('Every package registers its services through the declared surface.')
+  })
 })
 
 describe('projectedPageContent', () => {
@@ -816,7 +892,7 @@ describe('llmsTxt', () => {
     const text = llmsTxt(site)
     for (const page of docsPages) {
       if (page.sidebar === null) expect(text, page.route).not.toContain(`](/x/${page.route})`)
-      else expect(text, page.route).toContain(`- [${page.label}](/x/${page.route}): ${page.section}`)
+      else expect(text, page.route).toContain(`- [${page.label}](/x/${page.route}): `)
     }
   })
 
@@ -831,6 +907,27 @@ describe('llmsTxt', () => {
     expect(text.startsWith('# DeepSeek Harness\n')).toBe(true)
     expect(text).toContain('> 插件化 SDK')
     expect(text).toMatch(/`\.md`/)
+    expect(text).toContain('llms-full.txt')
+  })
+})
+
+describe('llmsFullTxt', () => {
+  it('concatenates every published page and the supplied landing FAQ', () => {
+    const { root, pages } = fixture()
+    writeFileSync(join(root, 'docs/a.md'), '# A\n\nAlpha body.\n')
+    writeFileSync(join(root, 'docs/b.md'), '# B\n\nBeta body.\n')
+    const text = llmsFullTxt(
+      { origin: 'https://example.test', base: '/x/', title: 'Harness', description: 'Desc' },
+      { root: { description: 'Landing description.', faq: [{ q: 'What is it?', a: 'An agent.' }] } },
+      { pages, repoRoot: root, repositoryRef: 'abc123' },
+    )
+    expect(text.startsWith('# Harness\n')).toBe(true)
+    expect(text.indexOf('## 简体中文')).toBeGreaterThan(-1)
+    expect(text.indexOf('## English')).toBeGreaterThan(text.indexOf('## 简体中文'))
+    expect(text).toContain('**What is it?**')
+    expect(text).toContain('https://example.test/x/a.md')
+    expect(text).toContain('Alpha body.')
+    expect(text).toContain('Beta body.')
   })
 })
 

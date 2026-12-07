@@ -1,5 +1,8 @@
 ---
 layout: home
+title: OpenBrowserHarness — 浏览器里的 AI 智能体扩展
+titleTemplate: false
+description: OpenBrowserHarness 是 Chrome/Edge 的 AI 智能体扩展：在你批准下拟人化操作真实网页，自动填表、抓取内容；模型密钥与会话日志都留在本机。
 
 hero:
   name: OpenBrowserHarness

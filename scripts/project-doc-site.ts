@@ -209,13 +209,135 @@ export function rewriteMarkdown(source: string, options: RewriteMarkdownOptions)
  * @returns Markdown with projection-owned frontmatter fields.
  */
 export function addProjectionFrontmatter(markdown: string, page: Pick<DocsPage, 'source' | 'outline' | 'route' | 'sidebar'>): string {
+  const closing = markdown.startsWith('---\n') ? markdown.indexOf('\n---\n', 4) : -1
+  const frontmatter = closing === -1 ? '' : markdown.slice(4, closing)
+  // A canonical page may declare its own description; otherwise the first
+  // prose paragraph supplies the search snippet and the article metadata.
+  const generated = /^description\s*:/m.test(frontmatter) ? undefined : descriptionFromMarkdown(markdown)
   const fields = [
+    ...(generated === undefined || generated === '' ? [] : [`description: ${JSON.stringify(generated)}`]),
     `editSource: ${JSON.stringify(page.source)}`,
     ...(page.sidebar === null ? [] : [`rawMarkdownPath: ${JSON.stringify(page.route)}`]),
     ...(page.outline === undefined ? [] : [`outline: ${JSON.stringify(page.outline)}`]),
   ].join('\n')
-  if (markdown.startsWith('---\n')) return markdown.replace('---\n', `---\n${fields}\n`)
+  if (closing !== -1) return markdown.replace('---\n', `---\n${fields}\n`)
   return `---\n${fields}\n---\n\n${markdown}`
+}
+
+/** Longest generated description; search snippets display roughly this many characters. */
+const DESCRIPTION_LIMIT = 160
+
+/** Lines that introduce structure or repository chrome rather than the page's subject. */
+const NON_PROSE_LINE = /^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|\||<|!\[|English \| \[中文\]|\[English\]\()/
+
+/**
+ * Plain text of one Markdown line, with inline markup removed.
+ *
+ * Underscores stay because identifiers such as `run_code` are prose here, and
+ * stripping them would corrupt the name rather than remove emphasis.
+ *
+ * @param line One trimmed Markdown line.
+ * @returns The line as readable text.
+ */
+function inlineText(line: string): string {
+  return line
+    .replace(/^>\s?/, '')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\{\{[^}]*\}\}/g, '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(?<![\w*])\*([^*]+)\*(?![\w*])/g, '$1')
+    .replace(/~~([^~]+)~~/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** User-perceived characters, so truncation never splits a combined emoji. */
+const graphemeSegmenter = new Intl.Segmenter('und', { granularity: 'grapheme' })
+
+/**
+ * Split text into user-perceived characters.
+ *
+ * @param text Text to segment.
+ * @returns One string per grapheme cluster.
+ */
+function graphemes(text: string): string[] {
+  return Array.from(graphemeSegmenter.segment(text), part => part.segment)
+}
+
+/**
+ * Trim a description without splitting a sentence where a boundary allows it.
+ *
+ * @param text Plain prose to trim.
+ * @param limit Maximum number of user-perceived characters to keep.
+ * @returns The text unchanged when short enough, otherwise a prefix ending in `…`.
+ */
+export function clampDescription(text: string, limit = DESCRIPTION_LIMIT): string {
+  const points = graphemes(text)
+  if (points.length <= limit) return text
+  const window = points.slice(0, limit).join('')
+  const sentence = Math.max(
+    window.lastIndexOf('。'), window.lastIndexOf('！'), window.lastIndexOf('？'),
+    window.lastIndexOf('. '), window.lastIndexOf('! '), window.lastIndexOf('? '),
+  )
+  if (sentence >= Math.floor(limit * 0.4)) return `${window.slice(0, sentence + 1).trimEnd()}…`
+  const space = window.lastIndexOf(' ')
+  if (space >= Math.floor(limit * 0.5)) return `${window.slice(0, space).trimEnd()}…`
+  return `${window.slice(0, limit - 1).trimEnd()}…`
+}
+
+/**
+ * First prose paragraph of a canonical page, used as its search description.
+ *
+ * Frontmatter, headings, language switchers, code fences, tables, images, and
+ * list or HTML lines are skipped. A blockquote counts as prose, so a page that
+ * opens with a scope note describes that note. Pages with no prose yield an
+ * empty string, leaving the site description in place.
+ *
+ * @param markdown Canonical Markdown, with or without frontmatter.
+ * @returns Plain text of the first paragraph, clamped to a snippet length.
+ */
+export function descriptionFromMarkdown(markdown: string): string {
+  const closing = markdown.startsWith('---\n') ? markdown.indexOf('\n---\n', 4) : -1
+  const body = closing === -1 ? markdown : markdown.slice(closing + 5)
+  const paragraph: string[] = []
+  let inFence = false
+  let inComment = false
+  for (const raw of body.split('\n')) {
+    const line = raw.trim()
+    if (inFence) {
+      if (/^(?:```|~~~)/.test(line)) inFence = false
+      continue
+    }
+    if (inComment) {
+      if (line.includes('-->')) inComment = false
+      continue
+    }
+    if (line.startsWith('<!--')) {
+      if (!line.includes('-->')) inComment = true
+      continue
+    }
+    if (/^(?:```|~~~)/.test(line)) {
+      if (paragraph.length > 0) break
+      inFence = true
+      continue
+    }
+    if (line === '') {
+      if (paragraph.length > 0) break
+      continue
+    }
+    if (NON_PROSE_LINE.test(line)) {
+      if (paragraph.length > 0) break
+      continue
+    }
+    const text = inlineText(line)
+    if (text === '') continue
+    paragraph.push(text)
+  }
+  return clampDescription(paragraph.join(' '))
 }
 
 /** The switcher line a canonical page carries so its GitHub reader can reach the other language. */
@@ -552,26 +674,93 @@ const llmsTxtLocales: readonly { heading: string; locale: DocsLocale }[] = [
  *
  * Links are site-absolute so an agent resolves them against the host it
  * fetched llms.txt from; locale home pages stay out because this file is the
- * agent-facing entry point itself.
+ * agent-facing entry point itself. Each entry carries the page's first prose
+ * paragraph so an agent can choose a target without fetching every twin.
  *
  * @param site Site identity and base path.
+ * @param context Manifest and repository inputs, defaulting to this repository.
  * @returns llms.txt content listing both locale trees.
  */
-export function llmsTxt(site: LlmsTxtSite): string {
+export function llmsTxt(site: LlmsTxtSite, context: ProjectionContext = defaultProjectionContext()): string {
   const lines = [
     `# ${site.title}`,
     '',
     `> ${site.description}`,
     '',
-    '页面 URL 去掉末尾斜杠再加 `.md` 即为该页原始 Markdown(根路径用 `/index.md`);下方列表是各页精确地址。Drop any trailing slash and append `.md` to a page URL for its raw Markdown (the site root is `/index.md`); the list below carries the exact addresses.',
+    '页面 URL 去掉末尾斜杠再加 `.md` 即为该页原始 Markdown(根路径用 `/index.md`);下方列表是各页精确地址。每行冒号后是该页首段摘要。整站全文见 `llms-full.txt`。Drop any trailing slash and append `.md` to a page URL for its raw Markdown (the site root is `/index.md`); the list below carries the exact addresses and each page\'s opening summary. The complete corpus is in `llms-full.txt`.',
   ]
   for (const { heading, locale } of llmsTxtLocales) {
     lines.push('', `## ${heading}`, '')
     for (const collection of localeCollections[locale]) {
       for (const page of orderedPages(locale, collection)) {
-        lines.push(`- [${page.label}](${site.base}${page.route}): ${page.section}`)
+        const summary = descriptionFromMarkdown(readFileSync(resolve(context.repoRoot, page.source), 'utf8'))
+        lines.push(`- [${page.label}](${site.base}${page.route}): ${summary || page.section}`)
       }
     }
   }
   return `${lines.join('\n')}\n`
+}
+
+/** Site identity written into llms-full.txt, which also names the canonical origin. */
+export interface LlmsFullSite extends LlmsTxtSite {
+  /** Absolute site origin, without the base path. */
+  origin: string
+}
+
+/** Landing facts repeated in llms-full.txt because the home page has no prose body. */
+export interface LlmsFullHome {
+  /** Locale-specific one-line product description. */
+  description: string
+  /** Questions the landing page answers, rendered as Markdown. */
+  faq: readonly { q: string; a: string }[]
+}
+
+/**
+ * The complete Markdown corpus of every published page, concatenated for
+ * retrieval-augmented agents that cannot crawl hundreds of twins.
+ *
+ * Locale home pages carry no ordinary prose in their sources, so their
+ * description and FAQ come from {@link LlmsFullHome}; every other page appears
+ * as its raw-Markdown twin without frontmatter or repository chrome.
+ *
+ * @param site Site identity, base path, and origin.
+ * @param homes Landing facts keyed by locale, when the caller publishes a home page.
+ * @param context Manifest and repository inputs, defaulting to this repository.
+ * @returns llms-full.txt content, Chinese tree first.
+ */
+export function llmsFullTxt(
+  site: LlmsFullSite,
+  homes: Partial<Record<DocsLocale, LlmsFullHome>> = {},
+  context: ProjectionContext = defaultProjectionContext(),
+): string {
+  const lines = [
+    `# ${site.title}`,
+    '',
+    `> ${site.description}`,
+    '',
+    '本文件汇总站点全部已发布页面的 Markdown 正文，按简体中文树、英文树顺序排列；分节目标题可用于切分检索。The complete Markdown corpus of every published page, Chinese tree first; section headings are stable split points.',
+  ]
+  for (const { heading, locale } of llmsTxtLocales) {
+    lines.push('', `## ${heading}`, '')
+    const home = homes[locale]
+    if (home !== undefined) {
+      lines.push(`### ${site.title}`, '', `${site.origin}${site.base}${locale === 'root' ? '' : 'en/'}`, '', home.description, '', '#### FAQ', '')
+      for (const item of home.faq) lines.push(`**${item.q}**`, '', item.a, '')
+      lines.push('---', '')
+    }
+    for (const page of context.pages.filter(candidate => candidate.locale === locale && candidate.sidebar !== null)) {
+      const markdown = readFileSync(resolve(context.repoRoot, page.source), 'utf8')
+      lines.push(
+        `### ${page.label}`,
+        '',
+        `${site.origin}${site.base}${page.route}`,
+        '',
+        rawMarkdownPageContent(markdown, page.source).trim(),
+        '',
+        '---',
+        '',
+      )
+    }
+  }
+  return `${lines.join('\n').trimEnd()}\n`
 }

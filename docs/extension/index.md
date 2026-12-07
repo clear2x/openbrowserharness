@@ -1,5 +1,8 @@
 ---
 layout: home
+title: OpenBrowserHarness — the AI agent extension for your browser
+titleTemplate: false
+description: OpenBrowserHarness is an AI agent extension for Chrome and Edge. It opens real pages, fills forms, and extracts content under your approval, with model keys and session logs kept on your machine.
 
 hero:
   name: OpenBrowserHarness
